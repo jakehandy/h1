@@ -656,6 +656,7 @@ void app_frame(void)
     usb_news();
     ex_step();
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
+    h1_battery(plat_battery());                             /* 0..3 bars, 4 USB power, -1 unread: shown if POWER's BATT is on */
     t0 = plat_ticks24();
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
     t1 = plat_ticks24();

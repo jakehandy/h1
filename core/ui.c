@@ -48,6 +48,8 @@ static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32"};
+static const char *const O_BATT[] = {"OFF", "ON"};
+static const char *const O_BLANK[] = {""};
 
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
 const PageDef pages[NPAGE] = {
@@ -74,6 +76,10 @@ const PageDef pages[NPAGE] = {
     /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
+    /* BATT: a small battery on the home screen, OFF (hidden, as before) until set. The other three columns are
+     * blank (an empty name, one empty option: nothing drawn, nothing to turn) and kept for what the page may hold. */
+    {"POWER", {{"BATT", PK_ENUM, 1, 0, 0, O_BATT}, {"", PK_ENUM, 0, 0, 0, O_BLANK},
+               {"", PK_ENUM, 0, 0, 0, O_BLANK}, {"", PK_ENUM, 0, 0, 0, O_BLANK}}},
 };
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
@@ -86,6 +92,8 @@ const ParamDef *page_param(int pg, int i)
         return &P_GRID;
     return &pages[pg].p[i];
 }
+
+static uint8_t opt_blank;                        /* the POWER page's blank columns: always 0 */
 
 uint8_t *page_value(int pg, int i)
 {
@@ -101,6 +109,7 @@ uint8_t *page_value(int pg, int i)
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return &opt[4 + i];
     case PG_PLAY: return &opt[8 + i];
+    case PG_POWER: return i ? &opt_blank : &opt[OPT_BATT];
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
@@ -960,6 +969,8 @@ static APART void set_param(int i, int v)
 {
     const ParamDef *p = page_param(page, i);
     uint8_t *q = page_value(page, i);
+    if (!p->name[0])                             /* a blank column: nothing to set, nothing to light */
+        return;
     v = iclamp(v, p->min, p->max);
     active_col = i;
     if (v == *q)
@@ -975,7 +986,7 @@ static APART void set_param(int i, int v)
         eng_post(EV_UNLATCH, 0);
     if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
-    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
+    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY || page == PG_POWER) {
         opt_pack();
         if (page == PG_PLAY && i == 0 && v)
             fx_all();
@@ -1356,6 +1367,58 @@ static void draw_seq_mark(void)
     }
 }
 
+/* ---- the battery (0.4.1) ------------------------------------------------------------------
+ * The port gives the level every frame (h1_battery, from fm1-base's plat_battery): 0 empty .. 3 full, 4 a USB host
+ * powers the FM-1 (there is no charger line to tell charging from only powered), -1 not read yet. The POWER page's
+ * BATT is OFF until set; ON puts a small icon in the home screen's top right, under the knob strip: bars for the
+ * level, a bolt on USB power, an empty body that blinks at 0. Nothing is drawn on the pages or over the layer view. */
+static int batt_level = -1;
+
+void h1_battery(int level)
+{
+    batt_level = level < 0 || level > 4 ? -1 : level;
+}
+
+static const char *batt_text(char *buf)
+{
+    if (batt_level < 0)
+        return "NOT READ YET";
+    if (batt_level == 4)
+        return "ON USB POWER";
+    put_s(put_i(buf, batt_level), " OF 3 BARS");
+    return buf;
+}
+
+static void draw_battery(void)
+{
+    const f32 x = 208.0f, y = 36.0f, w = 24.0f, h = 12.0f;     /* the body; its nub is 2 wide to the right */
+    f32 a = 1.0f;
+    int i;
+    if (!opt[OPT_BATT])
+        return;
+    if (batt_level == 0)                         /* empty: the outline blinks, to be seen from across a desk */
+        a = fractf(tsec * 1.4f) < 0.55f ? 1.0f : 0.25f;
+    else if (batt_level < 0)
+        a = 0.3f;
+    g_mode(G_PAINT);                             /* a black halo keeps it clear of the art */
+    g_rect(x - 4.0f, y - 4.0f, w + 10.0f, h + 8.0f, 0.0f);
+    g_mode(G_MAX);
+    g_dim(a);
+    g_rect(x, y, w, h, 1.0f);                    /* the outline: a filled body with its inside painted out */
+    g_rect(x + w, y + 3.0f, 2.0f, h - 6.0f, 1.0f);
+    g_mode(G_PAINT);
+    g_rect(x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, 0.0f);
+    g_mode(G_MAX);
+    if (batt_level == 4) {                       /* a bolt: the FM-1 is on USB power */
+        g_line(x + 14.0f, y + 2.5f, x + 9.0f, y + 6.0f, 1.6f, 1.0f);
+        g_line(x + 9.0f, y + 6.0f, x + 15.0f, y + 6.0f, 1.6f, 1.0f);
+        g_line(x + 15.0f, y + 6.0f, x + 10.0f, y + 9.5f, 1.6f, 1.0f);
+    } else
+        for (i = 0; i < batt_level; i++)         /* three bars, as many as the level */
+            g_rect(x + 3.5f + (f32)i * 6.5f, y + 3.5f, 5.0f, h - 7.0f, 1.0f);
+    g_dim(1.0f);
+}
+
 static void draw_page(void)
 {
     const PageDef *pd = &pages[page];
@@ -1365,6 +1428,11 @@ static void draw_page(void)
     g_text(12.0f, 14.0f, pd->title, 22.0f, 3.0f, 1.0f, 0);
     if (page == PG_GLO) {                        /* what holding this page's button does */
         put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
+        g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
+    }
+    if (page == PG_POWER) {                      /* the level, whether the icon is up or not */
+        char lv[16];
+        put_s(put_s(buf, "BATTERY: "), batt_text(lv));
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
     }
     if (page == PG_SEQ) {
@@ -1408,6 +1476,8 @@ static void draw_page(void)
         int v = *page_value(page, i);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
+        if (!p->name[0])                         /* a blank column (the POWER page's): nothing drawn */
+            continue;
         g_dim(a);
         if (p->kind == PK_ENUM) {                /* one dash per option, the chosen one wide */
             int n = p->max + 1;
@@ -1505,6 +1575,7 @@ void ui_frame(uint32_t now_ms)
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
         draw_hud();
+        draw_battery();
         draw_seq_mark();
         draw_toast();
         draw_name();
