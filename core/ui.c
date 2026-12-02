@@ -4,6 +4,7 @@
  *
  *   PRESETS    the instrument               ALGORITHM   its algorithm (8 each)
  *   KNOB 1-4   home: the instrument's four live modulations. A page: its four columns.
+ *              (writing steps, a key held: knob 1 is the length of the step under it)
  *   SELECT     home: tempo (the step cursor while writing steps). A page: the next or previous page.
  *   FX SEL ENV LFO GLO ARP SEQ   open that page; again, or HOME, goes back
  *   SEQ held   swaps the sequencer between LOOP and STEP
@@ -991,6 +992,19 @@ static APART void set_param(int i, int v)
 
 static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
+/* Writing steps with a key down: knob 1 is not the instrument's but the length of the notes the key put on
+ * its step, one of STEP_LENS a click. */
+static int step_len_live(void) { return step_cursor_live() && seq.held; }
+static void set_step_len(int c)
+{
+    c = iclamp(c, 0, NSLEN - 1);
+    if (c != seq.len) {
+        eng_post(EV_STEP_LEN, c);
+        seq.len = c;                             /* (until the engine says so itself) */
+    }
+    toast("LENGTH ", STEP_LENS[c], 1, 0, -1);
+}
+
 SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
@@ -1017,7 +1031,9 @@ SMALL void h1_encoder(int enc, int d)
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME)
+        if (i == 0 && step_len_live())
+            set_step_len(seq.len + d);
+        else if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
         else {
             const ParamDef *p = page_param(page, i);
@@ -1065,7 +1081,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME) {
+        if (i == 0 && step_len_live()) {
+            v = iclamp(seq.len, 0, NSLEN - 1); b = NSLEN - 1; nm = "LENGTH";
+            put_i(d, STEP_LENS[v]);
+        } else if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
@@ -1112,7 +1131,9 @@ SMALL void h1_control_set(int enc, int v)
             goto_page(iclamp(v, 1, NPAGE - 1));
         break;
     default:
-        if (page == PG_HOME) {
+        if (enc == H1_ENC_K1 && step_len_live())
+            set_step_len(v);
+        else if (page == PG_HOME) {
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
         } else
@@ -1295,12 +1316,19 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
 }
 
+/* where a step's notch stands along the bottom */
+static f32 notch_x(int i, f32 pitch, f32 gap, int pb, f32 w)
+{
+    return (f32)ifloor(4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f + 0.5f);
+}
+
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
- * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
+ * stands up, the one sounding is brightest, and the write cursor blinks under a dot. A step whose
+ * notes are longer than a step has a bar from its top over the steps they are held across. */
 static void draw_seq_mark(void)
 {
-    int s = seq.loop_state, i, n, pb, show;
+    int s = seq.loop_state, i, j, k, n, pb, show;
     f32 gap, pitch, w, x;
     if (seq.mode == SEQ_LOOP) {
         if (s == LOOP_EMPTY || s == LOOP_IDLE)
@@ -1334,8 +1362,7 @@ static void draw_seq_mark(void)
         int acc = seq_accent((i % pb) * seq_grid_ticks()), full = st.steps[i][0] != 0;
         int at = seq.playing && i == seq.at, cur = seq.write && !seq.playing && i == seq.cursor;
         f32 h = full ? 7.0f : (acc == 2 ? 4.0f : (acc ? 3.0f : 2.0f)), a = full ? 0.85f : (acc ? 0.5f : 0.3f);
-        x = 4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f;
-        x = (f32)ifloor(x + 0.5f);
+        x = notch_x(i, pitch, gap, pb, w);
         if (at) {
             h = full ? 10.0f : 5.0f;
             a = 1.0f;
@@ -1354,6 +1381,19 @@ static void draw_seq_mark(void)
         g_mode(G_MAX);
         g_rect(x, 239.0f - h, w, h, a);
     }
+    for (i = 0; i < n; i++) {
+        int len = 1;
+        for (j = 0; j < NSNOTE; j++)
+            if (st.steps[i][j])
+                len = imax(len, STEP_LENS[SLEN(st.step_lay[i][j])]);
+        for (k = 1; k < len && k < n; k++) {     /* (round the end of the pattern, as it sounds) */
+            f32 x1 = notch_x((i + k) % n, pitch, gap, pb, w) + w, x0 = maxf(0.0f, x1 - pitch);
+            g_mode(G_PAINT);
+            g_rect(x0, 231.0f, x1 - x0, 3.0f, 0.0f);
+            g_mode(G_MAX);
+            g_rect(x0, 232.0f, x1 - x0, 1.0f, 0.7f);
+        }
+    }
 }
 
 static void draw_page(void)
@@ -1370,13 +1410,15 @@ static void draw_page(void)
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
          * as a marquee, still for a moment when the page opens, then round and round. */
-        const char *hint[4];
-        f32 wd[4], total = 0.0f, off, x;
+        const char *hint[5];
+        f32 wd[5], total = 0.0f, off, x;
         int nh = st.seq[6] ? 4 : 3;
         hint[0] = "HOLD SEQ: LOOP / STEP";
         hint[1] = st.seq[6] ? "SEQ + REC: LAYERS ON" : "SEQ + REC: LAYERS OFF";
         hint[2] = st.seq[6] ? "HOLD REC: CLEAR PART, THEN ALL" : "HOLD REC: CLEAR";
         hint[3] = "NEW INSTRUMENT, REC: A NEW LAYER";
+        if (st.seq[0] == SEQ_STEP)
+            hint[nh++] = "WRITING, KEY HELD: KNOB 1 IS ITS LENGTH";
         for (i = 0; i < nh; i++) {
             wd[i] = g_text_w(hint[i], 8.0f) + 22.0f;
             total += wd[i];

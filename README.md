@@ -200,6 +200,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP and PLAY pages |
 | REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. Step: REC turns step-write on and off, PLAY runs the pattern |
 | EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Writing steps: leaves a rest |
+| hold a key, turn KNOB 1 | Writing steps: the length of the notes the key put on its step, `LENGTH` 1, 2, 3, 4, 6, 8, 12 or 16 steps |
 | OCT − / + | Octave, two each way. Press both for the middle octave |
 | MASTER | Volume of everything. A ring in the middle of the screen shows it while it turns, marked GLOBAL |
 | hold EDIT, turn MASTER or SELECT | Volume of the instrument in hand. The same ring, marked INSTRUMENT. MASTER sets it to where the knob stands, SELECT moves it a step a click. Holding EDIT alone shows where it stands |
@@ -227,6 +228,15 @@ On the SEQ page or while writing steps (or always, with LEDS on the SETUP page s
 there are notes, with the playing step flipped. Up to sixteen steps each key is a step, up to
 thirty-two each key is two. A step holds up to eight notes. With LEDS set to SCALE, the keys in the
 KEYS page's scale are lit instead (the roots, on CHROM), a played one goes dark, and the steps stay off the keys.
+
+A step's notes last one step unless you say otherwise. While writing steps, keep the key (or the chord)
+down and turn KNOB 1: the screen says `LENGTH 3`, and those notes are held three steps. The lengths are
+1, 2, 3, 4, 6, 8, 12 and 16 steps. Knob 1 is the instrument's again as soon as the keys are up, and its
+setting doesn't move meanwhile. A long note rings over the steps after it, whatever they hold, and round
+the end of the pattern; the same note on a later step cuts it short and is struck again. On the screen a
+long step has a bar from its top over the steps it is held across. A new chord or a rest on the step
+starts again from one. With LAYERS on, each instrument's notes on a step have their own length. It works
+while the pattern plays too, on the step the key's note landed on.
 
 **The PLAY page** (SELECT on past SETUP) is for playing out. Each setting starts as before.
 

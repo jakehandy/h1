@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Steps**
+- A step's notes can be longer than a step. Writing steps, hold the key (or the chord) and turn KNOB 1: the
+  screen says `LENGTH 3` and the notes are held three steps, one of 1, 2, 3, 4, 6, 8, 12 or 16. The
+  instrument's own knob 1 doesn't move while a key is down in step-write. A long note rings over the steps
+  after it and round the end of the pattern; the same note on a later step cuts it and is struck again. The
+  pattern's mark shows a bar over the steps a long note is held across, and the SEQ page's top line says how.
+  The length is kept in three bits of each step note's layer byte that were free, so the saved state is the
+  same size and version: patterns from before play as they did, and an older h1 reads a pattern from now
+  with every note a step long.
+- Holding a key while PLAY starts or stops the pattern no longer leaves step-write waiting for a key that is
+  already up (the cursor then stayed where it was after the next note).
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the

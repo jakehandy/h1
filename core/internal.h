@@ -8,6 +8,14 @@
 #define NVOICE 8
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
+/* A step note's length: how many steps it is held, one of eight (STEP_LENS). It is kept in the three bits
+ * of the note's layer byte that a layer (0..NLAYER) leaves free, so the saved state is the same size and
+ * version, a pattern from before reads as every note one step long, and a firmware from before reads one
+ * from now (it takes a long note's layer as none, and plays it a step long). */
+#define SLAY(b) ((uint32_t)(b) & 31u)            /* H1State.step_lay: the layer */
+#define SLEN(b) ((uint32_t)(b) >> 5)             /* and the length, 0..7 into STEP_LENS */
+#define NSLEN 8
+extern const uint8_t STEP_LENS[NSLEN];           /* 1 2 3 4 6 8 12 16 steps */
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
@@ -154,7 +162,8 @@ typedef struct H1State {
     uint8_t step_part[NSTEP][NSNOTE];   /* the part each of those notes was played on (PART), 0 = none kept */
     uint8_t knob[NSLOT][NALGO][4];      /* 0..100: the four live modulations of the home screen, each algorithm its own */
     uint8_t step_vel[NSTEP][NSNOTE];    /* each step note's velocity, 0 = 127 (version 8) */
-    uint8_t step_lay[NSTEP][NSNOTE];    /* each step note's layer, 0 = none (it follows its part as it is now) */
+    uint8_t step_lay[NSTEP][NSNOTE];    /* each step note's layer, 0 = none (it follows its part as it is now),
+                                         * and above it the note's length (SLAY, SLEN) */
     Layer layer[NLAYER];
 } H1State;
 
@@ -289,6 +298,7 @@ enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_REC, EV_PL
        EV_CLEAR,                 /* a = 0: everything recorded; a = 1 + an instrument: only what was played on it */
        EV_STEP_MOVE,             /* the step cursor: a = detents + 128 */
        EV_STEP_REST,             /* empty the step under the cursor and move on */
+       EV_STEP_LEN,              /* the step under the hand (a key held while writing): a = its notes' length, 0..7 */
        EV_SEQ_MODE,              /* loop <-> step: stop whichever was running */
        EV_CUE,                   /* a: one of the cues below */
        EV_SUSTAIN,               /* MIDI's sustain pedal: a = 1 down, 0 up */
@@ -305,6 +315,7 @@ typedef struct SeqInfo {
     int playing, write;          /* step mode */
     int nsteps, per_bar, bars;
     int cursor, at;              /* the step being edited, the step sounding */
+    int held, len;               /* writing, a key down: 1, and the length of the notes it put there (0..7) */
 } SeqInfo;
 void eng_seq_info(SeqInfo *si);
 int seq_bar_ticks(void);                         /* 96 ticks to the quarter note */
