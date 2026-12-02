@@ -118,6 +118,7 @@ int main(int argc, char **argv)
         else if (!strcmp(w, "key")) { h1_key(ARG(1), ARG(2)); i += 3; }
         else if (!strcmp(w, "btn")) { h1_button(ARG(1), ARG(2)); i += 3; }
         else if (!strcmp(w, "master")) { h1_master(ARG(1)); i += 2; }
+        else if (!strcmp(w, "battery")) { h1_battery(ARG(1)); i += 2; }
         else if (!strcmp(w, "run")) { run((uint32_t)ARG(1)); i += 2; }
         else if (!strcmp(w, "shot")) { shot(argv[i + 1]); i += 2; }
         else if (!strcmp(w, "wav")) {

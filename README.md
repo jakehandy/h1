@@ -197,7 +197,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | ALGORITHM | One of the instrument's eight algorithms. Each keeps its own four knob settings |
 | KNOB 1–4 | Home screen: the instrument's four live modulations. Settings page: its four columns |
 | SELECT | Home screen: tempo. Settings page: next page. Writing steps: moves the cursor |
-| FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP and PLAY pages |
+| FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP, PLAY and POWER pages |
 | REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. Step: REC turns step-write on and off, PLAY runs the pattern |
 | EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Writing steps: leaves a rest |
 | OCT − / + | Octave, two each way. Press both for the middle octave |
@@ -236,6 +236,16 @@ KEYS page's scale are lit instead (the roots, on CHROM), a played one goes dark,
 | 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud |
 | 3 | KEY VEL | The velocity the FM-1's own keys play at: 127 as before, or down to 32, to sit with an external keyboard's softer notes |
 | 4 | TRANSP | The panel's keys up or down to 12 semitones. Scale and root stay on the keys you play, so a shape you know plays in another key |
+
+**The POWER page** (SELECT on past PLAY) has one setting, in the first column. The other three are blank.
+
+| Knob | Setting | What it does |
+|---|---|---|
+| 1 | BATT | OFF (hidden, as before) or ON: a small battery in the home screen's top right, under the knob strip. Bars for the level (one to three), a bolt while USB powers the FM-1, and an empty outline that blinks at zero. It is dim until the first reading. The page's title line always says what the FM-1 reads, whether the icon is up or not |
+
+The level is fm1-base's `plat_battery()`: three steps, as M-VAVE's stock firmware shows it, so the icon says
+roughly how much is left, not a percentage. The FM-1 has no charger line, so on USB power it can't tell charging
+from only being powered, and the bolt says the second.
 
 The four knobs belong to the algorithm. Turn ALGORITHM and they stand where you last left them on
 that algorithm, not where they were on the one before. The settings pages and the instrument's
