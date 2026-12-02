@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**A new POWER page** (after PLAY, with SELECT)
+- **BATT**: OFF (as before, nothing on the screen) or ON, a small battery icon in the home screen's top right,
+  under the knob strip. It shows the level fm1-base reads (0 to 3 bars): bars for the level, a bolt while USB
+  powers the FM-1, an outline that blinks when empty, dim until the first reading. The page's title line says the
+  level whether the icon is up or not. Saved in a spare bit of the state, so every older state loads with it OFF.
+  The page's other three columns are blank.
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the
