@@ -1399,6 +1399,9 @@ static void draw_page(void)
     }
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
         rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+    for (i = PG_BUTTONS; i < NPAGE; i++)         /* the pages with no button of their own (MIDI, SETUP, PLAY):
+                                                    a row under the panel's, in the order SELECT walks them (#80) */
+        rsquare(165.0f + (f32)(i - PG_BUTTONS) * 11.0f, 12.0f + 2.0f * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;

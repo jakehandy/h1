@@ -90,3 +90,7 @@ ASAN_OPTIONS=detect_leaks=0 build/h1songmode
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/gfx.c tests/lines.c -o build/h1lines -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1lines
+# the pages' map of squares: every page SELECT walks to has one, the buttonless pages in a row under (#80)
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/pagedots.c -o build/h1pagedots -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1pagedots
