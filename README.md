@@ -165,7 +165,8 @@ takes channels 1 and 2. To split a ten-channel file into five stereo ones, run
 
 - Notes play the instrument in hand at their velocity, about 20 dB from the softest to the hardest,
   and darker the softer they are. The FM-1's own keys play at full.
-- CC 20 to 23 turn the four knobs. CC 123 stops every note.
+- CC 20 to 23 turn the four knobs. CC 123 stops every note. Program Change and CC 24 pick the
+  instrument and the algorithm.
 - Off until you turn them on, on the MIDI page: pitch bend (BEND, 2 or 12 semitones), the mod wheel
   (WHEEL, deeper live modulation) and a sustain pedal (PEDAL, CC 64).
 - The loop and the step sequencer record the velocity and play it back.
@@ -175,6 +176,8 @@ takes channels 1 and 2. To split a ten-channel file into five stereo ones, run
 - The notes of the keys, the arpeggiator and the sequencer, so a DAW can record what you play as
   MIDI, or h1 can play another synth.
 - CC 20 to 23 as the four knobs turn.
+- Program Change and CC 24 as the instrument or the algorithm changes, so a DAW or a patch
+  librarian can follow along. A change that came in over MIDI is not sent back out.
 - A note that came in over MIDI isn't sent back out, so a DAW that echoes its input doesn't loop.
 
 **The loop as a MIDI file.** Send h1 the SysEx message `F0 7D 68 31 4C F7` over USB-MIDI and it sends

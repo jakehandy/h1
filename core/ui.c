@@ -256,9 +256,14 @@ static int accel(int enc, int d)
     return d * m;
 }
 
+/* A change that came in over MIDI (#59): the instrument and the algorithm are not sent back out. */
+static int midi_sel;
+static void set_algo(int a);
+
 static APART void set_instrument(int i)
 {
     int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE);
+    int was = st.inst;
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
@@ -274,6 +279,9 @@ static APART void set_instrument(int i)
     if (hint)
         toast(st.seq[6] ? "REC: NEW LAYER" : "SEQ + REC: LAYERS", 0, 0, 0, -1);
     mark_dirty();
+    if (!midi_sel && i != was && eng_midi_fn)           /* the instrument out to a computer, as the knobs
+                                                          go (#59) */
+        eng_mout3(0xC0u, (uint8_t)i, 0);
 }
 
 static APART void open_page(int pg)
@@ -576,6 +584,15 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: the four knobs */
         KNOBS_NOW(st.inst)[d1 - 20] = (uint8_t)(((d2 & 127) * 100 + 63) / 127);
         knob_touch[d1 - 20] = 0.0f;
+    }
+    else if (type == 0xC0u) {                             /* Program Change: the instrument, in and out (#59) */
+        midi_sel = 1;
+        set_instrument(d1 & 15u);
+        midi_sel = 0;
+    } else if (type == 0xB0u && d1 == 24) {               /* CC 24: the algorithm, in and out (#59) */
+        midi_sel = 1;
+        set_algo(d2 & 127);
+        midi_sel = 0;
     }
 }
 
@@ -920,6 +937,8 @@ static void set_algo(int a)
     vis.algo_t = 0.0f;
     toast(insts[st.inst]->algo[a], 0, 0, 0, a);
     mark_dirty();
+    if (!midi_sel && eng_midi_fn)                        /* and the algorithm, as CC 24 (#59) */
+        eng_mout3(0xB0u, 24u, (uint8_t)a);
 }
 
 static void set_tempo(int bpm)

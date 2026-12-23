@@ -55,6 +55,10 @@ ASAN_OPTIONS=detect_leaks=0 build/h1looper
 # ECHO the same after 25 minutes on as at start (issue #31: it went grainy the longer the unit was on)
 "${CC:-cc}" -std=c99 -O2 -ffp-contract=off -w core/*.c tests/echo.c -o build/h1echo -lm
 build/h1echo
+# the instrument and the algorithm over MIDI: Program Change and CC 24, in and out, not echoed (#59)
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/midi_pc.c -o build/h1midi_pc -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1midi_pc
 # two cores sound the same as one, to the bit (tests/cores.c: the second core is a thread)
 "${CC:-cc}" -std=c11 -O2 -ffp-contract=off -w core/*.c tests/cores.c -o build/h1cores -lm -lpthread
 build/h1cores > build/cores1.txt
