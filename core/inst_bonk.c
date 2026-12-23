@@ -470,5 +470,5 @@ const InstDef inst_bonk = {
     {"BOOM", "SNAP", "DUST", "WOOD", "TIN", "TABLA", "ZAP", "JUNK"},
     {{50, 50, 45, 5}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
-    bonk_block, bonk_note, bonk_render, 0, bonk_draw,
+    bonk_block, bonk_note, bonk_render, 0, bonk_draw, 1,
 };

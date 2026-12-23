@@ -534,7 +534,10 @@ SMALL void h1_key(int key, int down)
     if ((down || !key_down[key]) && layview_key(key, down))
         return;
     if (down) {
-        int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
+        int note = 53 + key + 12 * st.octave;
+        if (!insts[st.inst]->drum)                /* a drum kit: every note of the octave is a drum, and the
+                                                     scale would take drums away (#97) */
+            note = scale_snap(note) + opt[OPT_TRANS] - TRANS_MID;
         if (key_down[key])
             return;
         note = iclamp(note, 0, 127);
@@ -1683,8 +1686,9 @@ uint32_t h1_key_leds(void)
         int k, n;
         for (m = 0, k = 0; k < H1_NKEYS; k++) {
             n = 53 + k + 12 * st.octave;
-            if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
-                m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone) */
+            if (insts[st.inst]->drum || (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12))
+                m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone. A drum
+                                                    kit: every key is a drum, so they are all lit) */
         }
         return m ^ eng_sounding_lo();
     }
