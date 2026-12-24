@@ -45,6 +45,10 @@ ASAN_OPTIONS=detect_leaks=0 build/h1v022
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/ninth.c -o build/h1ninth -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1ninth
+# LAVA's ACID: LEAN closes the squelch sooner, not a fade (#92)
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/acid.c -o build/h1acid -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1acid
 # BARD's drone holds a moment after the playing stops and dies away, never cut off
 "${CC:-cc}" -std=c99 -O2 -ffp-contract=off -w core/*.c tests/drone.c -o build/h1drone -lm
 build/h1drone | tail -1
