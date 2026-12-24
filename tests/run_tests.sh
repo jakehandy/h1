@@ -11,6 +11,10 @@ out=app/build/host
 "$out/h1_host" tests/basic.txt "$out"
 # USB host: OCT- and OCT+ held, a keyboard plugged in and played, unplugged, and back to the computer
 "$out/h1_host" tests/usbhost.txt "$out"
+# the keys' dim glow, end to end through the app (#91): the unlit keys '+' beside the lit one '#'
+"$out/h1_host" tests/keydim.txt "$out" > "$out/keydim.txt"
+grep -Eq "leds: buttons \| white \+{16} black \+{11}" "$out/keydim.txt"
+grep -Eq "leds: buttons \| white \+\+#\+{13} black \+{11}" "$out/keydim.txt"
 # the loop kept through a power-off while it plays (#39), and one cut off in the middle of its save
 "$out/h1_host" tests/looppower.txt "$out"
 # the loop out to a computer (0.3.1): the frames read back into a .mid, checked note for note
@@ -41,6 +45,10 @@ ASAN_OPTIONS=detect_leaks=0 build/h1volume
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/v022.c -o build/h1v022 -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1v022
+# the keys' dim glow: h1_key_dim(), and the layer view's dim layers (#91)
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/keydim.c -o build/h1keydim -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1keydim
 # LAVA's ninth algorithm (HOOVER): parts counted, state version 9, a loop saved as version 2, and 0.2.2's of both read
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/ninth.c -o build/h1ninth -lm

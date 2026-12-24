@@ -227,6 +227,8 @@ On the SEQ page or while writing steps (or always, with LEDS on the SETUP page s
 there are notes, with the playing step flipped. Up to sixteen steps each key is a step, up to
 thirty-two each key is two. A step holds up to eight notes. With LEDS set to SCALE, the keys in the
 KEYS page's scale are lit instead (the roots, on CHROM), a played one goes dark, and the steps stay off the keys.
+Unlit keys glow dimly, the way the unlit buttons do, so the panel can be found in a dark room; in the layer view a layer that is
+there but muted (or left out of the part playing) glows dimly, and the layers with nothing stay dark.
 
 **The PLAY page** (SELECT on past SETUP) is for playing out. Each setting starts as before.
 

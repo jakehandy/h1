@@ -670,8 +670,10 @@ void app_frame(void)
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
-    plat_glow(1);
-    plat_leds(h1_button_leds(), h1_key_leds());
+    uint32_t b = h1_button_leds(), k = h1_key_leds(), play = 1u << B_PLAY, db = ((1u << NB) - 1u) & ~b;
+    b = (b & ~play) | (b & play ? LED_PLAY_GREEN : 0u);      /* PLAY's second, green: as plat_leds had it */
+    db = (db & ~play) | (db & play ? LED_PLAY_GREEN : 0u);
+    plat_lights(b, k, db, h1_key_dim(), 2);                  /* the unlit keys glow dimly too now (#91) */
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
      * loop goes into its ring a page a frame, playing or not (ring_step). */

@@ -1686,9 +1686,25 @@ uint32_t h1_key_leds(void)
             if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
                 m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone) */
         }
-        return m ^ eng_sounding_lo();
+    return m ^ eng_sounding_lo();
     }
     return eng_sounding_lo();
+}
+
+/* #91: the keys that glow dimly rather than staying dark, as the unlit buttons do. In the layer view:
+ * the layers there that have content but are not heard (muted, or left out of the part playing); the
+ * layers with nothing stay dark. Elsewhere: every key not lit. */
+uint32_t h1_key_dim(void)
+{
+    uint32_t m = 0, i;
+    if (layview_on()) {
+        uint32_t heard = lay_heard();
+        for (i = 0; i < NLAYER; i++)
+            if (st.layer[i].part && !(heard >> i & 1u))
+                m |= 1u << WHITE_KEY[i];
+        return m;
+    }
+    return ~h1_key_leds() & ((1u << H1_NKEYS) - 1u);
 }
 
 uint32_t h1_button_leds(void)
