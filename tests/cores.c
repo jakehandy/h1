@@ -1,4 +1,4 @@
-/* Two cores: h1_two_cores hands every other voice to a second core, and the sound must be the same
+/* Two cores: h1_two_cores shares instruments and chord voices, and the sound must be the same
  * to the bit as on one. Here the second core is a real thread, so two voices' renders do run at the
  * same time. It prints a hash of every section of the same playing; tests/run_tests.sh runs it on
  * one core (no argument) and on two (argument 2) and compares. Any instrument whose render leans on
@@ -8,6 +8,7 @@
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <assert.h>
 #include "../core/h1.h"
 
 /* ---- the second core: one job at a time, waited for ---- */
@@ -15,6 +16,7 @@ static void (*job_fn)(uint32_t);
 static uint32_t job_arg;
 static atomic_int job_state;                     /* 0 idle, 1 a job is out, 2 stop */
 static unsigned long jobs;
+static int drop_job;
 
 static void *core2(void *x)
 {
@@ -32,6 +34,9 @@ static void *core2(void *x)
 }
 static int run2(void (*fn)(uint32_t), uint32_t arg)
 {
+    assert(!atomic_load(&job_state));
+    if (drop_job)
+        return drop_job == 2;
     job_fn = fn;
     job_arg = arg;
     jobs++;
@@ -40,6 +45,8 @@ static int run2(void (*fn)(uint32_t), uint32_t arg)
 }
 static int wait2(void)
 {
+    if (drop_job == 2)
+        return -1;
     while (atomic_load(&job_state) == 1)
         ;
     return 0;
@@ -142,6 +149,23 @@ static void play(void)
     h1_key(10, 0);
     run(200);
     mark();
+
+    /* One voice per instrument used to leave the second core idle. */
+    static const uint8_t loop[] = {
+        'H','1','L','P', 2,0,4,0, 128,1,0,0,
+        0,0,60,1,19,1,127,0, 0,0,67,1,55,2,127,0,
+        192,0,60,0,19,1,0,0, 192,0,67,0,55,2,0,0
+    };
+    h1_init(44100);
+    assert(h1_loop_load(loop, sizeof loop) == 0);
+    unsigned long before = jobs;
+    tap(H1_BTN_PLAY);
+    assert(!before || jobs > before);
+    for (drop_job = 0; drop_job <= 2; drop_job++) {
+        run(24);
+        mark();
+    }
+    drop_job = 0;
 }
 
 int main(int argc, char **argv)

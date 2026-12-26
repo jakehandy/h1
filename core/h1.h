@@ -50,7 +50,7 @@ void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
 
 /* A second core, where a port has one. run hands it fn(arg) and returns 1, or returns 0 (then the core
  * that asked does the work); wait returns 0 when the job is back, anything else if it was dropped (then
- * too). h1_render gives it every other voice and does the rest meanwhile, so run and wait are called
+ * too). h1_render shares instruments or chord voices and does the rest meanwhile, so run and wait are called
  * from wherever h1_render is. The sound is the same to the bit with or without. Call it before the
  * audio starts; never is fine. */
 void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
@@ -138,6 +138,7 @@ void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b);
 uint32_t h1_voices_active(void);
 int h1_state_asked(void);                         /* SAVE was pressed: save at once, silent or not */
 int h1_silent(void);                             /* no voice, and the output silent for half a second: flash may stall the sound */
+int h1_voice_limit(void);
 void h1_load(int pct);                           /* the port: the share of the block's time the last render took, for the CPU guard */
 int h1_screen(void);
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */

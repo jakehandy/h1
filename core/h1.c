@@ -286,6 +286,7 @@ const char *h1_knob_name(int inst, int k) { return inst >= 0 && inst < NINST && 
 const char *h1_algo_name(int inst, int a) { return inst >= 0 && inst < NINST && a >= 0 && a < NALGOS(inst) ? insts[inst]->algo[a] : ""; }
 uint32_t h1_voices_active(void) { return eng_voices(); }
 int h1_silent(void) { return eng_silent(); }
+int h1_voice_limit(void) { return eng_vcap(); }
 void h1_load(int pct) { eng_load(pct); }
 int h1_screen(void) { return opt[OPT_SCREEN]; }
 int h1_midi_channel(void) { return opt[OPT_CHAN]; }

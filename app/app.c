@@ -86,10 +86,10 @@ static void send_rest(void)
 /* ---- how long things take ---------------------------------------------------------------------
  * Measured all the time (three clock reads a frame, two a block of sound). MIDI CC 119 from the
  * computer makes a listening screen reader say the numbers since the last time it was asked:
- *   PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n. STACK main interrupt
+ *   PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. CAP n. KB n RECTS n. STACK main interrupt
  * DRAW and SEND are milliseconds a frame (the picture drawn, with most of the frame before it sent meanwhile;
  * then the rest of that frame sent and this one's changes found); KB and RECTS are what a frame sends;
- * AUDIO is the share of each block's time the sound took, in percent; STACK is the bytes of the main
+ * AUDIO is the share of each block's time the sound took, in percent; CAP is the current voice limit; STACK is the bytes of the main
  * loop's and the interrupts' stacks that have never been used since the start. */
 #define US(t) ((t) / PLAT_TICKS_PER_US)
 static struct { uint32_t frames, draw, draw_max, send, send_max, since_ms; } pf;
@@ -209,7 +209,7 @@ static int last_start_failed(void) { return bootguard.failed != 0; }
 #endif
 
 /* The second core, in a build that has it (fm1.toml cpu2 = true; FM1B_CPU2=0 in the build's environment makes
- * one without): the core's render hands it every other voice. Where it does not start, or once it has been given up, the
+ * one without): the core's render shares instruments or chord voices with it. Where it does not start, or once it has been given up, the
  * first core does all of them, as in a build without it. The sound is the same either way. */
 #ifndef FM1B_CPU2
 #define FM1B_CPU2 0
@@ -562,6 +562,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (us > pf_audio_max)
         pf_audio_max = us;
     pf_block_us = n * 1000000u / 44100u;
+    h1_load((int)(us * 100u / pf_block_us));
 }
 
 void app_panic(void) { h1_midi(0xB0, 123, 0); }
@@ -843,6 +844,8 @@ static void say_perf(void)
     d = say_num(d, end, nb ? (au / nb) * 100u / pf_block_us : 0u);
     d = say_cat(d, end, " MAX ");
     d = say_num(d, end, am * 100u / pf_block_us);
+    d = say_cat(d, end, ". CAP ");
+    d = say_num(d, end, (uint32_t)h1_voice_limit());
     d = say_cat(d, end, ". KB ");                           /* sent to the panel a frame, and in how many rectangles */
     d = say_num(d, end, (sent.bytes / n + 512u) / 1024u);
     d = say_cat(d, end, " RECTS ");

@@ -299,7 +299,7 @@ tests/   the device app in fm1-base's host simulator, LAYERS, the knobs and two 
 - `sh tests/run_tests.sh` builds the device app for the host and runs `tests/basic.txt`, then
   runs `tests/layers.c`, `tests/knobs.c`, `tests/cores.c` and `tests/lines.c` on the core alone. It needs only a C
   compiler and Pillow.
-- The chip's second core renders half the voices. `FM1B_CPU2=0 ./build.sh` builds the firmware
+- The chip's second core shares the work of rendering instruments and chords. `FM1B_CPU2=0 ./build.sh` builds the firmware
   without it: see "Two cores" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - `sh tests/run_fuzz.sh` is the crash hunt: the core under the compiler's address and
   undefined-behaviour checkers, fed any saved state and any panel input.

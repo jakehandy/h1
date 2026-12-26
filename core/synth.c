@@ -184,7 +184,7 @@ static void vel_set(Voice *v, int vel)
  * instrument is emptied first: what an instrument keeps in a voice means nothing to the next. */
 static const Blk *part_set(int part);
 static const Blk *lay_set(int part, int lay);
-/* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~88 % for
+/* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~80 % for
  * a moment, fewer voices may sound at once (a new note takes over the oldest, and what is letting go dies
  * away quicker); back under 60 %, they come back one at a time. Four instruments layered on a loop could
  * take more than the block and crackle (#66). Without a port that tells it, it never steps in. */
@@ -192,17 +192,35 @@ volatile f32 eng_bend, eng_wheel;
 static volatile int vcap = NVOICE;
 static int fast_rel;
 static f32 load_s;
-static uint32_t load_t;
+static uint32_t load_t, near_limit, peak_hold, quiet_windows;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.05f;
-    if (++load_t < 48u)
+    /* Leave room for USB mixing after app_render and react before a run of blocks goes late. */
+    near_limit = pct >= 95 ? near_limit + 1 : 0;
+    /* Several short peaks can miss deadlines while the average still looks safe. */
+    int repeated = pct >= 100 && peak_hold && peak_hold <= 152;
+    if (pct >= 80)
+        quiet_windows = 0;
+    if (pct >= 100 && !peak_hold)
+        peak_hold = 160;
+    else if (peak_hold)
+        peak_hold--;
+    if (++load_t < 48u && near_limit < 8u && !repeated)
         return;
     load_t = 0;
-    if (load_s > 88.0f && vcap > 3)
-        vcap--;
-    else if (load_s < 60.0f && vcap < NVOICE)
-        vcap++;
+    if (repeated || near_limit >= 8u || load_s > 80.0f) {
+        if (vcap > 3)
+            vcap--;
+        near_limit = peak_hold = 0;
+    } else if (!peak_hold && !near_limit && load_s < 60.0f && vcap < NVOICE) {
+        /* A rest between beats is too short to restore a voice during loop playback. */
+        if (eng_loop_quiet() || ++quiet_windows >= 6u) {
+            vcap++;
+            quiet_windows = 0;
+        }
+    } else
+        quiet_windows = 0;
 }
 int eng_vcap(void) { return vcap; }
 static int voice_key(const Voice *v);
@@ -251,8 +269,10 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             p[j] = 0;
         v->serial = serial;
         v->idx = idx;
-        for (j = 0; j < KS_LEN; j++)
-            ks_line[idx][0][j] = ks_line[idx][1][j] = 0.0f;
+        /* Only the string models read these 8 KiB when a voice changes instruments. */
+        if (insts[inst] == &inst_twang || insts[inst] == &inst_bard)
+            for (j = 0; j < KS_LEN; j++)
+                ks_line[idx][0][j] = ks_line[idx][1][j] = 0.0f;
     }
     v->last = was;
     v->declick = was != 0.0f;
@@ -1745,20 +1765,27 @@ static const Blk *part_set(int part)
 }
 
 /* The instrument's block() for a closed layer: the layer's own knobs, LFO and envelope, as it was left */
+static void lay_touch(int i, int lay)
+{
+    LRun *l = &lrun[(lay - 1) & (NLAYER - 1)];
+    const Layer *ly = &st.layer[(lay - 1) & (NLAYER - 1)];
+    if (l->at != blkno) {
+        if (l->at != blkno - 1u) {               /* (it was silent: its LFO starts where the instrument's stands) */
+            l->lf = i == cur_i ? lfo_live : ir[i].lf;
+            l->g = lay_gain(lay);
+        }
+        l->at = blkno;
+        mod_run(&l->m, ly->lfo, ly->env, &l->lf, &lfo_rng, 0);
+    }
+}
+
 static const Blk *lay_set(int part, int lay)
 {
     int i = PART_INST(part), k;
     IRun *r = &ir[i];
     LRun *l = &lrun[(lay - 1) & (NLAYER - 1)];
     const Layer *ly = &st.layer[(lay - 1) & (NLAYER - 1)];
-    if (l->at != blkno) {
-        if (l->at != blkno - 1u) {               /* (it was silent: its LFO starts where the instrument's stands) */
-            l->lf = i == cur_i ? lfo_live : r->lf;
-            l->g = lay_gain(lay);
-        }
-        l->at = blkno;
-        mod_run(&l->m, ly->lfo, ly->env, &l->lf, &lfo_rng, 0);
-    }
+    lay_touch(i, lay);
     l->b.algo = PART_ALGO(part);
     for (k = 0; k < 4; k++)
         l->b.k[k] = (f32)ly->knob[k] * 0.01f;
@@ -1784,11 +1811,12 @@ static const Blk *lay_set(int part, int lay)
  * on a second core at the same time. They are mixed afterwards, in voice order, so the sound is the
  * same to the bit whichever core made which. */
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
-static struct {                                  /* what a voice's block needs: set before any job is handed over */
+typedef struct VoiceJob {
     const InstDef *def;
     const Blk *b;
     f32 att, kd, sus, kr, kg, dt;
-} vj;
+} VoiceJob;
+static VoiceJob chord;
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
 
@@ -1798,13 +1826,90 @@ void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(v
     c2_wait = wait;
 }
 
-static void voice_block(int i)
+/* Both cores share the instruction cache. Keep the common inner loops in SRAM. */
+#if defined(H1_DEVICE) && !defined(PLAT_HOST)
+#include "../base/include/plat.h"
+#define RENDER_RAM __attribute__((section(".c1_text"), noinline))
+#define RENDER_CALL(fn) PLAT_FAR(fn)
+#else
+#define RENDER_RAM
+#define RENDER_CALL(fn) fn
+#endif
+
+static RENDER_RAM void mix_voices(uint32_t group, f32 *bl, f32 *br, const Mod *m, f32 gain, f32 lg)
+{
+    int i, n;
+    for (i = 0; i < NVOICE; i++) {
+        Voice *v = &voices[i];
+        const f32 *tmp = vt[i];
+        f32 e0, e1, g, gl, gr, de, pan, pl, pr, s = 0.0f, tail, vk, y;
+        if (!(group >> i & 1u))
+            continue;
+        e0 = v->env_prev;
+        e1 = v->env;
+        g = gain * v->vamp * lg;
+        /* Stay in RAM even when the device compiler outlines the math helpers. */
+        pan = v->pan + m->panmod;
+        pan = pan < -1.0f ? -1.0f : (pan > 1.0f ? 1.0f : pan);
+        pl = pan > 0.0f ? 1.0f - pan * 0.8f : 1.0f;
+        pr = pan < 0.0f ? 1.0f + pan * 0.8f : 1.0f;
+        gl = g * pl;
+        gr = g * pr;
+        de = (e1 - e0) * (1.0f / (f32)CTRL);
+        vk = v->vk;
+        if (v->declick) {                /* taken over: the new note starts where the old one was */
+            f32 s0 = tmp[0] * e0;
+            if (vk < 1.0f) {
+                f32 q = v->vlp[0] + (s0 - v->vlp[0]) * vk;
+                s0 = v->vlp[1] + (q - v->vlp[1]) * vk;
+            }
+            v->tail = v->last - s0 * g;
+            v->declick = 0;
+        }
+        tail = v->tail;
+        if (vk >= 1.0f && tail == 0.0f)
+            for (n = 0; n < CTRL; n++) {
+                s = tmp[n] * e0;
+                e0 += de;
+                bl[n] += s * gl;
+                br[n] += s * gr;
+            }
+        else {
+            f32 lp = v->vlp[0], lp2 = v->vlp[1];
+            for (n = 0; n < CTRL; n++) {
+                s = tmp[n] * e0;
+                e0 += de;
+                if (vk < 1.0f) {
+                    lp += (s - lp) * vk;
+                    lp2 += (lp - lp2) * vk;
+                    s = lp2;
+                }
+                y = tail;
+                tail *= 0.985f;          /* (about 1.5 ms) */
+                bl[n] += s * gl + y * pl;
+                br[n] += s * gr + y * pr;
+            }
+            v->vlp[0] = lp;
+            v->vlp[1] = lp2;
+            if (tail > -1.0e-6f && tail < 1.0e-6f)
+                tail = 0.0f;
+            v->tail = tail;
+        }
+        v->last = s * g + tail;
+        if (v->stage == 4 && v->env <= 0.0f) {
+            v->stage = 0;
+            v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
+        }
+    }
+}
+
+static inline __attribute__((always_inline)) void voice_block(int i, const VoiceJob *job)
 {
     Voice *v = &voices[i];
     f32 e0 = v->env;
     switch (v->stage) {
     case 1:
-        v->env += vj.att;
+        v->env += job->att;
         if (v->env >= 1.0f) {
             v->env = 1.0f;
             v->stage = 2;
@@ -1812,27 +1917,29 @@ static void voice_block(int i)
         break;
     case 2:
     case 3:
-        v->env += (vj.sus - v->env) * vj.kd;
+        v->env += (job->sus - v->env) * job->kd;
         break;
     default:
-        v->env -= v->env * (fast_rel ? maxf(vj.kr, 0.3f) : vj.kr) + 0.00002f;
+        v->env -= v->env * (fast_rel ? maxf(job->kr, 0.3f) : job->kr) + 0.00002f;
         if (v->env <= 0.0003f)
             v->env = 0.0f;
         break;
     }
     v->env_prev = e0;
-    v->pitch += (v->target - v->pitch) * vj.kg;
-    vj.def->render(v, vj.b, vt[i], CTRL);
-    v->age += vj.dt;
+    v->pitch += (v->target - v->pitch) * job->kg;
+    job->def->render(v, job->b, vt[i], CTRL);
+    v->age += job->dt;
 }
 
-static void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
+static RENDER_RAM void render_voices(uint32_t mask, const VoiceJob *job)
 {
     int i;
     for (i = 0; i < NVOICE; i++)
         if (mask >> i & 1u)
-            voice_block(i);
+            voice_block(i, job);
 }
+
+static void voices_job(uint32_t mask) { RENDER_CALL(render_voices)(mask, &chord); }
 
 /* the group a voice sounds in: its part, and above it its layer while that is closed (a layer still being
  * recorded sounds as the instrument does) */
@@ -1882,13 +1989,94 @@ static APART void stem_map(void)
             stem_of[i] = NSTEM - 1;
 }
 
+/* An instrument's layers share its block settings and post. Keep them on one core,
+ * then sum the private outputs in the original instrument order, including USB stems. */
+typedef struct {
+    f32 left[CTRL], right[CTRL], fade;
+    uint16_t parts[NVOICE];
+    uint8_t masks[NVOICE];
+    int np, restore_live;
+} InstJob;
+static InstJob jobs[NINST];
+static f32 job_kg, job_dt;
+static int job_live, split_chord;
+
+static void render_instruments(uint32_t mask)
+{
+    int inst, i, n;
+    for (inst = 0; inst < NINST; inst++) {
+        if (!(mask & (1u << inst)))
+            continue;
+        InstJob *job = &jobs[inst];
+        IRun *r = &ir[inst];
+        const InstDef *def = insts[inst];
+        const Blk *b;
+        f32 *bl = job->left, *br = job->right, fade = job->fade;
+        uint16_t *parts = job->parts;
+        int p;
+        for (n = 0; n < CTRL; n++)
+            bl[n] = br[n] = 0.0f;
+        b = &r->b;
+        for (p = 0; p < job->np; p++) {
+            uint32_t group = job->masks[p], other = 0;
+            int gl_lay = parts[p] >> 8;
+            const Mod *m = gl_lay ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
+            f32 lg = 1.0f;
+            b = gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
+            if (gl_lay) {                        /* the layer's own volume, eased (~5 ms) */
+                LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
+                f32 t = lay_gain(gl_lay);
+                lr->g += (t - lr->g) * 0.15f;
+                if (absf(t - lr->g) < 0.0005f)
+                    lr->g = t;
+                lg = lr->g;
+            }
+            VoiceJob vj = {def, b, m->att, m->kd, m->sus, pending_i >= 0 ? 0.3f : m->kr, job_kg, job_dt};
+            if (split_chord && (group & (group - 1))) {
+                int nv = 0;
+                for (i = 0; i < NVOICE; i++)
+                    if ((group >> i & 1u) && (nv++ & 1))
+                        other |= 1u << i;
+                chord = vj;
+                int on2 = c2_run(voices_job, other);
+                RENDER_CALL(render_voices)(group ^ other, &vj);
+                if (!on2 || c2_wait() != 0)
+                    RENDER_CALL(render_voices)(other, &vj);
+            } else
+                RENDER_CALL(render_voices)(group, &vj);
+            RENDER_CALL(mix_voices)(group, bl, br, m, def->gain * m->vol * algo_gain[inst][PART_ALGO(parts[p])], lg);
+        }
+        if (job->restore_live)
+            b = part_set(job_live);
+        if (def->post)
+            def->post(b, bl, br, CTRL);
+        {
+            /* Into the mix at the instrument's own volume, after its post: turned down it is the same
+             * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
+             * knob does not zip. At full, and that is how every instrument comes, the samples go in
+             * untouched. */
+            f32 tg = inst_gain(inst), g0 = r->ig, g1 = g0 + (tg - g0) * 0.07f;
+            if (absf(tg - g1) < 0.0004f)
+                g1 = tg;
+            r->ig = g1;
+            if (fade < 1.0f || g0 != 1.0f || g1 != 1.0f) {
+                f32 g = g0 * fade, dg = (g1 - g0) * fade * (1.0f / (f32)CTRL);
+                for (n = 0; n < CTRL; n++) {
+                    bl[n] *= g;
+                    br[n] *= g;
+                    g += dg;
+                }
+            }
+        }
+    }
+}
+
 static void block(f32 *L, f32 *R)
 {
-    static f32 bl[CTRL], br[CTRL];               /* one instrument's voices, before its post */
     const InstParams *ip;
-    const Blk *b;
     f32 dt = (f32)CTRL * ISR, bpm, dticks, kg, peak = 0.0f;
-    uint32_t imask = 0;
+    uint32_t active = 0, worker = 0, sounding = 0;
+    int balance = 0;
     int i, n, inst, lay = layers(), live;
 
     blkno++;
@@ -1949,16 +2137,29 @@ static void block(f32 *L, f32 *R)
             }
     fast_rel = 0;
     if (vcap < NVOICE) {                         /* the CPU guard is in: what is letting go goes in a few ms */
-        for (i = n = 0; i < NVOICE; i++)
-            n += voices[i].stage != 0;
+        Voice *oldest = 0;
+        int held = 0;
+        for (i = n = 0; i < NVOICE; i++) {
+            Voice *v = &voices[i];
+            if (!v->stage)
+                continue;
+            n++;
+            if (v->gate) {
+                held++;
+                if (!oldest || v->stamp < oldest->stamp)
+                    oldest = v;
+            }
+        }
+        /* A sustained chord can outlast the budget even without another note-on. */
+        if (held > vcap) {
+            oldest->gate = 0;
+            oldest->stage = 4;
+        }
         fast_rel = n > vcap;
     }
 
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
-    for (i = 0; i < NVOICE; i++)
-        if (voices[i].stage)
-            imask |= 1u << PART_INST(voices[i].part);
     stem_ok[stem_w] = (uint8_t)stem_on;
     if (stem_on) {
         stem_map();
@@ -1967,176 +2168,84 @@ static void block(f32 *L, f32 *R)
             z[n] = 0.0f;
     }
 
-    /* Instrument by instrument: each part's voices into the instrument's own pair of buffers, then the
-     * instrument's post over the lot. An instrument holds one part's numbers at a time, so its block()
-     * runs again before each part, and the part in hand goes last: its numbers are what the post and
-     * the next note find. A closed layer is a group of its own (key: the part, and the layer above it),
-     * on its own settings. */
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage)
+            sounding |= 1u << PART_INST(voices[i].part);
+    /* Advance shared random LFOs in order before either core renders. */
     for (inst = 0; inst < NINST; inst++) {
+        InstJob *job = &jobs[inst];
         IRun *r = &ir[inst];
-        const InstDef *def = insts[inst];
-        uint16_t parts[NVOICE + 1];
-        f32 fade = 1.0f, kr;
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0;
-        if (imask >> inst & 1u)
-            r->linger = LINGER;
-        else if (!in_hand) {
+        int cost = 0, j, live_mask = 0;
+        job->np = 0;
+        job->fade = 1.0f;
+        if (sounding & (1u << inst))
+            r->linger = insts[inst]->post ? LINGER : 0;
+        else if (inst != cur_i) {
             if (!r->linger) {
-                r->ig = inst_gain(inst);         /* (silent: its volume is where it stands when it next sounds) */
+                r->ig = inst_gain(inst);
                 continue;
             }
-            fade = (f32)r->linger * (1.0f / (f32)LINGER);     /* its post rings out, then it is left alone */
-            r->linger--;
+            job->fade = (f32)r->linger-- * (1.0f / (f32)LINGER);
         }
         for (i = 0; i < NVOICE; i++) {
-            int pt = voices[i].part, key;
-            if (!voices[i].stage || PART_INST(pt) != inst)
+            if (!voices[i].stage || PART_INST(voices[i].part) != inst)
                 continue;
-            key = voice_key(&voices[i]);
-            if (in_hand && key == live) {
-                has_live = 1;
+            int key = voice_key(&voices[i]);
+            cost++;
+            if (key == live) {
+                live_mask |= 1 << i;
                 continue;
             }
-            for (j = 0; j < np && parts[j] != key; j++)
+            for (j = 0; j < job->np && job->parts[j] != key; j++)
                 ;
-            if (j == np)
-                parts[np++] = (uint16_t)key;
+            if (j == job->np) {
+                job->parts[j] = (uint16_t)key;
+                job->masks[j] = 0;
+                job->np++;
+                if (key >> 8)
+                    lay_touch(inst, key >> 8);
+                else
+                    inst_touch(inst);
+            }
+            job->masks[j] |= 1u << i;
         }
-        if (has_live)
-            parts[np++] = (uint16_t)live;
-        for (n = 0; n < CTRL; n++)
-            bl[n] = br[n] = 0.0f;
-        b = &r->b;
-        for (p = 0; p < np; p++) {
-            uint32_t mine = 0, other = 0;
-            int nv = 0, gl_lay = parts[p] >> 8;
-            const Mod *m = gl_lay ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
-            f32 lg = 1.0f;
-            b = gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
-            if (gl_lay) {                        /* the layer's own volume, eased (~5 ms) */
-                LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
-                f32 t = lay_gain(gl_lay);
-                lr->g += (t - lr->g) * 0.15f;
-                if (absf(t - lr->g) < 0.0005f)
-                    lr->g = t;
-                lg = lr->g;
-            }
-            kr = pending_i >= 0 ? 0.3f : m->kr;
-            for (i = 0; i < NVOICE; i++)         /* every other voice of the part to the second core, if there is one */
-                if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
-                    if (c2_run && (nv & 1))
-                        other |= 1u << i;
-                    else
-                        mine |= 1u << i;
-                    nv++;
-                }
-            vj.def = def;
-            vj.b = b;
-            vj.att = m->att;
-            vj.kd = m->kd;
-            vj.sus = m->sus;
-            vj.kr = kr;
-            vj.kg = kg;
-            vj.dt = dt;
-            if (other) {
-                int on2 = c2_run(voices_job, other);
-                voices_job(mine);
-                if (!on2 || c2_wait() != 0)      /* it did not take them, or it dropped them: here, then */
-                    voices_job(other);
-            } else
-                voices_job(mine);
-            for (i = 0; i < NVOICE; i++) {
-                Voice *v = &voices[i];
-                const f32 *tmp = vt[i];
-                f32 e0, e1, g, gl, gr, de, pan, pl, pr, s = 0.0f, tail, vk, y;
-                if (!((mine | other) >> i & 1u))
-                    continue;
-                e0 = v->env_prev;
-                e1 = v->env;
-                g = def->gain * m->vol * algo_gain[inst][PART_ALGO(parts[p])] * v->vamp * lg;
-                pan = clampf(v->pan + m->panmod, -1.0f, 1.0f);
-                pl = 1.0f - maxf(0.0f, pan) * 0.8f;
-                pr = 1.0f + minf(0.0f, pan) * 0.8f;
-                gl = g * pl;
-                gr = g * pr;
-                de = (e1 - e0) * (1.0f / (f32)CTRL);
-                vk = v->vk;
-                if (v->declick) {                /* taken over: the new note starts where the old one was */
-                    f32 s0 = tmp[0] * e0;
-                    if (vk < 1.0f) {
-                        f32 q = v->vlp[0] + (s0 - v->vlp[0]) * vk;
-                        s0 = v->vlp[1] + (q - v->vlp[1]) * vk;
-                    }
-                    v->tail = v->last - s0 * g;
-                    v->declick = 0;
-                }
-                tail = v->tail;
-                if (vk >= 1.0f && tail == 0.0f)
-                    for (n = 0; n < CTRL; n++) {
-                        s = tmp[n] * e0;
-                        e0 += de;
-                        bl[n] += s * gl;
-                        br[n] += s * gr;
-                    }
-                else {
-                    f32 lp = v->vlp[0], lp2 = v->vlp[1];
-                    for (n = 0; n < CTRL; n++) {
-                        s = tmp[n] * e0;
-                        e0 += de;
-                        if (vk < 1.0f) {
-                            lp += (s - lp) * vk;
-                            lp2 += (lp - lp2) * vk;
-                            s = lp2;
-                        }
-                        y = tail;
-                        tail *= 0.985f;          /* (about 1.5 ms) */
-                        bl[n] += s * gl + y * pl;
-                        br[n] += s * gr + y * pr;
-                    }
-                    v->vlp[0] = lp;
-                    v->vlp[1] = lp2;
-                    if (absf(tail) < 1.0e-6f)
-                        tail = 0.0f;
-                    v->tail = tail;
-                }
-                v->last = s * g + tail;
-                if (v->stage == 4 && v->env <= 0.0f) {
-                    v->stage = 0;
-                    v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
-                }
-            }
+        if (live_mask) {
+            job->parts[job->np] = (uint16_t)live;
+            job->masks[job->np++] = (uint8_t)live_mask;
         }
-        if (in_hand && !has_live)
-            b = part_set(live);
-        if (def->post)
-            def->post(b, bl, br, CTRL);
-        {
-            /* Into the mix at the instrument's own volume, after its post: turned down it is the same
-             * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
-             * knob does not zip. At full, and that is how every instrument comes, the samples go in
-             * untouched. */
-            f32 tg = inst_gain(inst), g0 = r->ig, g1 = g0 + (tg - g0) * 0.07f;
-            if (absf(tg - g1) < 0.0004f)
-                g1 = tg;
-            r->ig = g1;
-            if (fade < 1.0f || g0 != 1.0f || g1 != 1.0f) {
-                f32 g = g0 * fade, dg = (g1 - g0) * fade * (1.0f / (f32)CTRL);
-                for (n = 0; n < CTRL; n++) {
-                    bl[n] *= g;
-                    br[n] *= g;
-                    g += dg;
-                }
-            }
+        job->restore_live = inst == cur_i && !live_mask;
+        active |= 1u << inst;
+        /* Count voices as the cost and give the next instrument to the less busy core. */
+        if (cost && balance > 0) {
+            worker |= 1u << inst;
+            balance -= cost;
+        } else
+            balance += cost;
+    }
+    job_kg = kg;
+    job_dt = dt;
+    job_live = live;
+    split_chord = c2_run && !worker;
+    if (worker && c2_run && c2_run(render_instruments, worker)) {
+        render_instruments(active ^ worker);
+        if (c2_wait() != 0)
+            render_instruments(worker);
+    } else
+        render_instruments(active);
+
+    for (inst = 0; inst < NINST; inst++) {
+        if (!(active & (1u << inst)))
+            continue;
+        f32 *bl = jobs[inst].left, *br = jobs[inst].right;
+        for (n = 0; n < CTRL; n++) {
+            L[n] += bl[n];
+            R[n] += br[n];
+        }
+        if (stem_on) {                       /* and into its stem (USB audio) */
+            f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
             for (n = 0; n < CTRL; n++) {
-                L[n] += bl[n];
-                R[n] += br[n];
-            }
-            if (stem_on) {                       /* and into its stem (USB audio) */
-                f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
-                for (n = 0; n < CTRL; n++) {
-                    sl[n] += bl[n];
-                    sr[n] += br[n];
-                }
+                sl[n] += bl[n];
+                sr[n] += br[n];
             }
         }
     }
@@ -2337,6 +2446,9 @@ SMALL void eng_init(uint32_t sample_rate)
 {
     int i;
     if (sample_rate) {                           /* 0: keep the rate (a state load) */
+        vcap = NVOICE;
+        load_s = 0.0f;
+        load_t = near_limit = peak_hold = quiet_windows = 0;
         SR = (f32)sample_rate;
         ISR = 1.0f / SR;
     }

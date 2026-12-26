@@ -35,10 +35,11 @@ buffer) that the picture reads.
 
 The FM-1's chip has a second core, and fm1-base can hand it one job at a time from the audio
 interrupt (`base/docs/SECOND-CORE.md`). `h1_two_cores(run, wait)` tells the core a port has one.
-The engine then renders a part's voices half on each: a voice's control block (`voice_block`: its
-envelope, its glide, the instrument's `render`) touches the voice and its own buffer in `vt` and
-nothing else, so the second core takes every other voice while the first does the rest, and the
-first mixes them afterwards in voice order. The sound is the same to the bit as on one core.
+When several instruments sound together, the engine assigns each to the core with fewer voices
+so far. Each instrument keeps its layers together because they share its settings during rendering
+and its post-processing. The first core advances the shared random LFOs before dispatch and mixes
+the private stereo buffers in instrument order after both cores finish. When one instrument sounds,
+the second core takes alternate voices within each chord. Both paths preserve the one-core mix.
 `tests/cores.c` plays everything on one core and on two (a real thread) and compares.
 
 What that asks of an instrument: `render` may write the voice it is given and its output, and read
@@ -272,8 +273,8 @@ What h1 puts in the pool, about 321 KB:
 
 These are link-time numbers. Stack depth has not been measured on hardware. Frame and audio time
 can be: send MIDI CC 119 to the FM-1 while a screen reader is listening (`base/tools/fm1_remote.py
-listen`) and it says `PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n.
-STACK main interrupt`: the times in milliseconds a frame, the audio as a percentage of each block, the
+listen`) and it says `PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. CAP n. KB n RECTS n.
+STACK main interrupt`: the times in milliseconds a frame, the audio as a percentage of each block, the current voice limit, the
 kilobytes and rectangles sent to the panel a frame, all since it was last asked, and the bytes of each
 stack never used since the start. A build with the second core (the default) adds `CORES 2 n` or `CORES 1 why`. If RAM gets tight again, the first things to shrink are the string lines and the reverb
 (16-bit samples halve both).
