@@ -119,7 +119,7 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const TAlgo *a = &TA[T.algo];
     const SmpZone *z;
-    f32 *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
+    f32 *line = KS_LINE(v)[0], *line2 = KS_LINE(v)[1];
     f32 e[CTRL], pitch = v->pitch + b->bend + a->transpose, thr = T.thr, tl = v->s[12], amp, lev = a->level * T_LEVEL;
     f32 ta = T.tone < 0.45f ? lerpf(0.12f, 1.0f, T.tone * (1.0f / 0.45f)) : 1.0f + (T.tone - 0.45f) * 3.0f;
     Str s1, s2;

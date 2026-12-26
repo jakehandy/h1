@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Twelve voices instead of eight. TWANG and BARD share eight of them. When the sound needs more time than there is,
+  fewer sound at once, as before.
+- With every voice in use, a new note takes over the quietest note that was let go, not the oldest.
+- A drum or a plucked string that has died away gives its voice back, even while its key is down (the key's light
+  goes out with it).
+- The sound is made a block ahead, so a short peak (the start of a chord) no longer crackles. Keys answer 5.8 ms
+  later for it.
+- The work is shared more evenly between the two cores, SPACE included, and the sine every instrument leans on is
+  cheaper.
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the

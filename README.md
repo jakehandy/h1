@@ -253,7 +253,7 @@ Each layer keeps its own instrument, algorithm, four knobs, ENV and LFO, as they
 take ended. Record a bass on COZY, turn COZY into a pad and record over it: the bass stays a bass.
 Up to sixteen layers. The effects are one chain that follows the instrument in hand, and the
 instrument's volume is shared by its layers (hold EDIT and turn MASTER or SELECT to sit one
-instrument under another). The eight voices are shared by all the layers, and a step holds eight
+instrument under another). The twelve voices (eight of them strings, on TWANG and BARD; fewer when the FM-1 is short of time) are shared by all the layers, and a step holds eight
 notes in all. With the ARP on, the loop records the notes the arpeggiator played.
 A loop is 1 to 128 bars (BARS on the SEQ page) and holds 1,024 notes across all its layers; a note
 that doesn't fit says `LOOP FULL` on the screen instead of going missing. With LAYERS on and a loop

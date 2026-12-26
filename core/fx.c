@@ -57,11 +57,42 @@ static inline f32 echo_read(f32 delay)
     return (a + (b - a) * fr) * (1.0f / 32768.0f);
 }
 
+/* SPACE's two sides share nothing but what goes in, so each core takes one (eng_both) */
+static f32 sp_in[CTRL], sp_wet[CTRL], sp_room[CTRL], *sp_out[2];
+static void space_side(uint32_t c)
+{
+    f32 *out = sp_out[c];
+    int n, i;
+    for (n = 0; n < CTRL; n++) {
+        f32 acc = 0.0f;
+        for (i = 0; i < NCOMB; i++) {
+            f32 *b = comb_b[c][i];
+            uint16_t k = comb_i[c][i];
+            f32 y = b[k];
+            comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
+            b[k] = sp_in[n] + comb_f[c][i] * sp_room[n];
+            if (++k >= comb_n[c][i]) k = 0;
+            comb_i[c][i] = k;
+            acc += y;
+        }
+        for (i = 0; i < NAP; i++) {
+            f32 *b = ap_b[c][i];
+            uint16_t k = ap_i[c][i];
+            f32 y = b[k];
+            b[k] = acc + y * 0.5f;
+            acc = y - acc;
+            if (++k >= ap_n[c][i]) k = 0;
+            ap_i[c][i] = k;
+        }
+        out[n] += acc * sp_wet[n] * 2.2f;
+    }
+}
+
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
     f32 x, send, fb, tgt, wet, room, t;
-    int n, c, i;
+    int n, c;
 
     /* TONE */
     t = (f32)ip->fx[3] * 0.01f;
@@ -128,34 +159,13 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
     if (x <= 0.0f && wet_s < 0.0005f)
         return;
     for (n = 0; n < CTRL; n++) {
-        f32 in, o[2];
         wet_s += (wet - wet_s) * 0.002f;
         room_s += (room - room_s) * 0.002f;
-        in = (l[n] + r[n]) * 0.03f + 1e-18f;
-        for (c = 0; c < 2; c++) {
-            f32 acc = 0.0f;
-            for (i = 0; i < NCOMB; i++) {
-                f32 *b = comb_b[c][i];
-                uint16_t k = comb_i[c][i];
-                f32 y = b[k];
-                comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
-                b[k] = in + comb_f[c][i] * room_s;
-                if (++k >= comb_n[c][i]) k = 0;
-                comb_i[c][i] = k;
-                acc += y;
-            }
-            for (i = 0; i < NAP; i++) {
-                f32 *b = ap_b[c][i];
-                uint16_t k = ap_i[c][i];
-                f32 y = b[k];
-                b[k] = acc + y * 0.5f;
-                acc = y - acc;
-                if (++k >= ap_n[c][i]) k = 0;
-                ap_i[c][i] = k;
-            }
-            o[c] = acc;
-        }
-        l[n] += o[0] * wet_s * 2.2f;
-        r[n] += o[1] * wet_s * 2.2f;
+        sp_in[n] = (l[n] + r[n]) * 0.03f + 1e-18f;
+        sp_wet[n] = wet_s;
+        sp_room[n] = room_s;
     }
+    sp_out[0] = l;
+    sp_out[1] = r;
+    eng_both(space_side);
 }
