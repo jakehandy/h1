@@ -185,11 +185,14 @@ static void vel_set(Voice *v, int vel)
 static const Blk *part_set(int part);
 static const Blk *lay_set(int part, int lay);
 /* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~88 % for
- * a moment, fewer voices may sound at once (a new note takes over the oldest, and what is letting go dies
- * away quicker); back under 60 %, they come back one at a time. Four instruments layered on a loop could
- * take more than the block and crackle (#66). Without a port that tells it, it never steps in. */
+ * a moment, fewer voices may sound at once (a new note takes over the one letting go, or, none of them,
+ * the oldest, and what is letting go dies away quicker; a loop's own note, past the cap with every
+ * voice held, goes unsaid rather than taking a held one away (#109)); back under 60 %, they come back
+ * one at a time. Four instruments layered on a loop could take more than the block and crackle (#66).
+ * Without a port that tells it, it never steps in. */
 volatile f32 eng_bend, eng_wheel;
 static volatile int vcap = NVOICE;
+static int loop_say;                             /* loop_play_range is saying the loop's own notes */
 static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
@@ -211,20 +214,19 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     Voice *v = 0;
     const Blk *b;
     f32 was;
-    int i, j, g, inst = PART_INST(part);
+    int i, j, inst = PART_INST(part);
     if (note < 0 || note > 127)
         return;
     for (i = 0; i < NVOICE && !v; i++)
         if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part)
             v = &voices[i];
-    for (i = j = g = 0; i < NVOICE; i++) {
+    for (i = j = 0; i < NVOICE; i++)
         j += voices[i].stage != 0;
-        g += voices[i].stage && voices[i].gate;
-    }
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
-    if (!v && g < vcap) {                        /* (and with as many held as the cap, the oldest held one) */
+    if (!v) {                                    /* a releasing one first: cutting a tail short is less
+                                                    heard than taking a held note away (#109) */
         uint32_t best = 0xFFFFFFFFu;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && !voices[i].gate && voices[i].stamp < best) {
@@ -232,7 +234,12 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
                 v = &voices[i];
             }
     }
-    if (!v) {
+    if (!v && (seq || loop_say)) {               /* (and a loop's own note past the cap with every voice
+                                                    held goes unsaid: a held note is the loop's content,
+                                                    and #109 heard it go) */
+        return;
+    }
+    if (!v) {                                    /* (all of them held and the cap passed: the oldest one) */
         uint32_t best = 0xFFFFFFFFu;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && voices[i].stamp < best) {
@@ -829,6 +836,8 @@ static void loop_release(void)
 static void loop_play_range(f32 a, f32 b)
 {
     int i;
+    loop_say = 1;                                /* (the loop's own notes: #109's held ones, when the cap
+                                                    leaves them nowhere to go but unsaid) */
     for (i = lev_find(a); i < nlev && (f32)lev[i].tick < b; i++) {
         if (!(lev[i].on & 0x80)) {
             int n = lev[i].note, vel = lev[i].vel ? lev[i].vel : 127;
@@ -852,6 +861,7 @@ static void loop_play_range(f32 a, f32 b)
             }
         }
     }
+    loop_say = 0;
 }
 
 static void loop_tick(f32 dticks)
