@@ -240,6 +240,8 @@ typedef struct InstDef {
     void (*render)(Voice *v, const Blk *b, f32 *out, int n);
     void (*post)(const Blk *b, f32 *l, f32 *r, int n);
     void (*draw)(const Vis *vis);
+    uint8_t drum;               /* a drum kit: a drum on every note of the octave, so the KEYS page's scale
+                                 * passes it by (#97). Last, so the other instruments' definitions stand. */
 } InstDef;
 
 extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
