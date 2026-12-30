@@ -64,6 +64,7 @@ typedef struct Voice {
     f32 vamp, vk, vlp[2];        /* velocity: the gain, the low-pass's coefficient (1: open) and its two poles */
     f32 last, tail;              /* the last sample it put in the mix (gain in, before the pan), and what is
                                   * left of a jump when it was taken over, dying away */
+    f32 lv;                      /* how loud it has been in the last tenth of a second */
 } Voice;
 
 /* ---- saved parameters ----------------------------------------------------------------- */
