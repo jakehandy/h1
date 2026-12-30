@@ -879,9 +879,10 @@ static APART void holds(void)
         mark_dirty();
     }
     if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 1 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_INST) {
-        int alg = st.ip[st.inst].algo, i;
+        int alg = st.ip[st.inst].algo, i, time = st.ip[st.inst].fx[1];
         btn_fired[H1_BTN_SAVE] = 2;
         st.ip[st.inst] = insts[st.inst]->def;
+        echo_time(time);                         /* (TIME is everyone's: it stays) */
         knobs_default(st.inst, -1);
         vis.algo_prev = alg;
         vis.algo = st.ip[st.inst].algo;
@@ -898,6 +899,7 @@ static APART void holds(void)
             st.ip[i] = insts[i]->def;
             knobs_default(i, -1);
         }
+        echo_time(insts[0]->def.fx[1]);
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 112;
         st.glo[1] = 0;
@@ -996,6 +998,8 @@ static APART void set_param(int i, int v)
     *q = (uint8_t)v;
     if (page == PG_KEYS && i == 3 && v != 1)
         eng_post(EV_UNLATCH, 0);
+    if (page == PG_FX && i == 1)
+        echo_time(v);
     if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {

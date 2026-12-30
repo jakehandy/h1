@@ -154,7 +154,7 @@ it: the FM-1 isn't a sound card for the computer.
 | 9-10 | Stem 4: everything else |
 
 Each stem is an instrument at its own volume and MASTER, dry: ECHO, SPACE, TONE, the metronome and
-the cue voice are only on 1-2, because they run over the whole mix. With fewer than three instruments
+the cue voice are only on 1-2. With fewer than three instruments
 on the loop's layers, the instrument in hand takes the next free stem, so without LAYERS what you
 play is on 3-4. Two layers on the same instrument share its stem. A layer keeps its stem while muted, so a take
 in a DAW keeps its tracks; a layer with no notes left takes none. A recording app that wants stereo
@@ -247,7 +247,7 @@ while the pattern plays too, on the step the key's note landed on.
 
 | Knob | Setting | What it does |
 |---|---|---|
-| 1 | FX | EACH (as before) or ALL: every instrument gets the FX of the one in hand, and a change on the FX page goes to all of them, so changing instrument (or a layer on another) no longer changes the echo or the space |
+| 1 | FX | EACH: every instrument has its own ECHO, SPACE and TONE, and a layer keeps them when you pick another instrument. ALL: every instrument gets the FX of the one in hand, and a change on the FX page goes to all of them. TIME is one setting for all either way, because there is one echo |
 | 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud |
 | 3 | KEY VEL | The velocity the FM-1's own keys play at: 127 as before, or down to 32, to sit with an external keyboard's softer notes |
 | 4 | TRANSP | The panel's keys up or down to 12 semitones. Scale and root stay on the keys you play, so a shape you know plays in another key |

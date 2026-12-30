@@ -6,7 +6,8 @@
 #include "dsp.h"
 
 void fx_init(f32 sr);
-void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
+void fx_send(int inst, f32 *l, f32 *r, const InstParams *ip);
+void fx_block(f32 *l, f32 *r, const InstParams *hand, f32 bpm);
 
 f32 sin_tab[SIN_N + 1];
 H1State st;
@@ -2289,16 +2290,17 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            for (n = 0; n < CTRL; n++) {
-                L[n] += bl[n];
-                R[n] += br[n];
-            }
             if (stem_on) {                       /* and into its stem (USB audio) */
                 f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
                 for (n = 0; n < CTRL; n++) {
                     sl[n] += bl[n];
                     sr[n] += br[n];
                 }
+            }
+            fx_send(inst, bl, br, &st.ip[inst]); /* its TONE, and what it sends to the echo and the reverb */
+            for (n = 0; n < CTRL; n++) {
+                L[n] += bl[n];
+                R[n] += br[n];
             }
         }
     }
