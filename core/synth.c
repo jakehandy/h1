@@ -224,6 +224,9 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
+    for (i = 0; i < NVOICE && !v; i++)           /* one that is held and long silent (a drum still down in the loop) */
+        if (voices[i].stage > 1 && voices[i].gate && voices[i].lv < 0.0005f && voices[i].age > 0.1f)
+            v = &voices[i];
     if (!v && g < vcap) {                        /* (and with as many held as the cap, the oldest held one) */
         uint32_t best = 0xFFFFFFFFu;
         for (i = 0; i < NVOICE; i++)
@@ -270,6 +273,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->note = (uint8_t)note;
     v->gate = 1;
     v->stage = 1;
+    v->lv = 1.0f;
     v->age = 0.0f;
     v->stamp = ++stamp_ctr;
     v->pan = clampf(((f32)note - 64.0f) * (1.0f / 40.0f), -0.45f, 0.45f);
@@ -540,6 +544,10 @@ static volatile uint32_t loop_full;              /* counts the note-ons a full l
 static uint8_t rec_part[128], rec_lay[128];      /* where each note held in a take went in, for its note-off */
 static uint32_t rec_open[4];                     /* notes whose note-on went in and whose note-off has room kept */
 static int nopen;
+/* SNAP moves a note's start; its end goes as far with it, so the note is as long as it was played (0.5.0) */
+static uint16_t rec_raw[128], rec_at[128];       /* where the note began, and where its note-on went in */
+static uint32_t rec_wrap[4];                     /* it snapped over the loop's end, to its start: heard from there on */
+static uint32_t rec_heard[4];                    /* and the loop has come round: it is playing already */
 
 static f32 take_len, take_left;                 /* a short take (take_fit): its length, what is left of it */
 #define TAKE_TAG 1u                              /* LEv.rsv of a short take's notes, until it is repeated out */
@@ -547,7 +555,8 @@ static void take_close(void);
 static void rec_forget(void)
 {
     int i;
-    rec_open[0] = rec_open[1] = rec_open[2] = rec_open[3] = 0;
+    for (i = 0; i < 4; i++)
+        rec_open[i] = rec_wrap[i] = rec_heard[i] = 0;
     nopen = 0;
     if (take_left > 0.0f)                        /* (a short take given up: its notes stay, once, as recorded) */
         for (i = 0; i < nlev; i++)
@@ -854,6 +863,7 @@ static void loop_play_range(f32 a, f32 b)
     }
 }
 
+static void rec_round(void);
 static void loop_tick(f32 dticks)
 {
     f32 a, b;
@@ -872,11 +882,11 @@ static void loop_tick(f32 dticks)
     if (b >= loop_len) {
         b -= loop_len;
         loop_release();
+        rec_round();
         for (i = 0; i < nlev; i++)
             lev[i].on &= 0x7F;
         if (s == LOOP_REC) {
-            loop_state = LOOP_PLAY;
-            rec_forget();
+            loop_state = LOOP_PLAY;              /* (rec_round has ended its notes, but for one that snapped round) */
             layers_close();
         }
         click_at = -1;
@@ -887,57 +897,121 @@ static void loop_tick(f32 dticks)
 }
 
 static int arp_recorded(void);
+static int rec_has(int note) { return (int)(rec_open[note >> 5 & 3] >> (note & 31) & 1u); }
+
+static LEv *rec_put(int tick, int note, int on, int vel)
+{
+    LEv *e = lev_insert((uint16_t)tick);
+    if (!e)
+        return 0;
+    e->tick = (uint16_t)tick;
+    e->note = (uint8_t)note;
+    e->on = (uint8_t)(on | 0x80);
+    e->part = rec_part[note];
+    e->lay = rec_lay[note];
+    e->vel = (uint8_t)(on ? iclamp(vel, 1, 127) : 0);
+    e->rsv = take_left > 0.0f ? TAKE_TAG : 0u;
+    loop_gen++;
+    return e;
+}
+
+/* A note's end, its key let go at tick now: as long after its start in the loop as it was after its start in the
+ * hand, never on it or before it, and at least least ticks. */
+static void rec_off(int note, int now, int least)
+{
+    int len = now - (int)rec_raw[note], t, ll = (int)loop_len;
+    uint32_t bit = 1u << (note & 31), *w = &rec_open[note >> 5];
+    LEv *e;
+    if (len < 0)
+        len += ll;                               /* (the loop came round under it) */
+    t = (int)rec_at[note] + imax(len, least);
+    if (t >= ll)                                 /* the loop's end ends it (a short take's goes round: it is repeated) */
+        t = take_left > 0.0f ? t - ll : ll - 1;
+    *w &= ~bit;                                  /* (the room it kept is the room it takes) */
+    nopen--;
+    rec_lay[note] = (uint8_t)layer_of(rec_lay[note], rec_part[note]);
+    if (rec_heard[note >> 5] & bit)              /* playing already: its end is still to come in this pass */
+        t = imin(imax(t, now + 1), ll - 1);
+    e = rec_put(t, note, 0, 0);
+    if (e && (rec_heard[note >> 5] & bit))
+        e->on = 0;
+    rec_wrap[note >> 5] &= ~bit;
+    rec_heard[note >> 5] &= ~bit;
+}
+
+/* the take ends with keys down: their notes end here (or a 1/16 on, for one that has only just begun) */
+static void rec_end_all(void)
+{
+    int n;
+    for (n = 0; n < 128 && nopen; n++)
+        if (rec_has(n))
+            rec_off(n, (int)loop_pos, 24);
+}
+
+/* The loop comes round: what is held ends with it, as it always sounded, but for a note that snapped to the
+ * start: it has only now begun, and its end is taken down even if the take is over. */
+static void rec_round(void)
+{
+    int n;
+    if (take_left > 0.0f)
+        return;                                  /* (a short take over the loop's end goes on) */
+    for (n = 0; n < 128 && nopen; n++)
+        if (rec_has(n)) {
+            uint32_t bit = 1u << (n & 31);
+            if (rec_wrap[n >> 5] & bit) {
+                rec_wrap[n >> 5] &= ~bit;
+                rec_heard[n >> 5] |= bit;
+            } else
+                rec_off(n, (int)loop_len - 1, 1);
+        }
+}
+
 static void loop_record(int note, int on, int vel)
 {
     static const f32 Q[3] = {0.0f, 24.0f, 48.0f};
-    f32 t = loop_pos, q = Q[st.seq[3] < 3 ? st.seq[3] : 0];
+    f32 q = Q[st.seq[3] < 3 ? st.seq[3] : 0];
+    int raw = (int)loop_pos, t = raw, i;
+    uint32_t bit;
     if (q > 0.0f && arp_recorded())              /* the arpeggiator's notes to its own RATE, not to SNAP's 1/16: its */
         q = RATE_TICKS[st.ip[cur_i].arp[1] < 6 ? st.ip[cur_i].arp[1] : 3];   /* triplets and 1/32s kept (#49) */
-    int part, lay, kept;
-    LEv *e;
     note &= 127;
-    kept = (rec_open[note >> 5] >> (note & 31)) & 1;
-    if (on) {                                    /* a note-on keeps room for its note-off: none ever goes missing */
-        if (kept || nlev + nopen + 2 > NLEV) {
-            if (!kept)
-                loop_full++;
-            return;
+    bit = 1u << (note & 31);
+    if (!on) {
+        if (rec_has(note))                       /* (one that began before the take has no place in it) */
+            rec_off(note, raw, 1);
+        return;
+    }
+    if (rec_has(note) || nlev + nopen + 2 > NLEV) {   /* a note-on keeps room for its note-off: none ever goes missing */
+        if (!rec_has(note))
+            loop_full++;
+        return;
+    }
+    if (q > 0.0f)
+        t = (int)((f32)ifloor(loop_pos / q + 0.5f) * q);
+    rec_part[note] = (uint8_t)live_part();       /* (its note-off goes in where it did, whatever is in hand by then) */
+    rec_lay[note] = (uint8_t)(layers() ? layer_take() : 0);
+    rec_raw[note] = (uint16_t)raw;
+    rec_wrap[note >> 5] &= ~bit;
+    rec_heard[note >> 5] &= ~bit;
+    if (t >= (int)loop_len) {
+        t -= (int)loop_len;
+        rec_wrap[note >> 5] |= bit;
+    }
+    rec_at[note] = (uint16_t)t;
+    /* the same key played again, its new note snapped back into the one before: that one ends where this begins */
+    for (i = nlev - 1; i >= 0 && (int)lev[i].tick > t; i--)
+        if (lev[i].on == 0x80 && lev[i].note == note && lev[i].lay == rec_lay[note] && lev[i].part == rec_part[note]) {
+            int j;
+            nlev--;
+            for (j = i; j < nlev; j++)
+                lev[j] = lev[j + 1];
+            rec_put(t, note, 0, 0);
+            break;
         }
-    } else if (!kept && nlev + nopen + 1 > NLEV)
-        return;
-    if (on) {                                    /* (its note-off goes in where it did, whatever is in hand by then) */
-        part = live_part();
-        lay = layers() ? layer_take() : 0;
-        rec_part[note] = (uint8_t)part;
-        rec_lay[note] = (uint8_t)lay;
-    } else {
-        part = rec_part[note] ? rec_part[note] : live_part();
-        lay = layer_of(rec_lay[note], part);     /* (a note-on from an earlier take: its layer may be another's now) */
-    }
-    if (on && q > 0.0f) {
-        t = (f32)ifloor(t / q + 0.5f) * q;
-        if (t >= loop_len)
-            t -= loop_len;
-    }
-    if (kept) {                                  /* (the room it kept is the room it takes) */
-        rec_open[note >> 5] &= ~(1u << (note & 31));
-        nopen--;
-    }
-    e = lev_insert((uint16_t)t);
-    if (!e)
-        return;
-    e->tick = (uint16_t)t;
-    e->note = (uint8_t)note;
-    e->on = (uint8_t)((on ? 1 : 0) | 0x80);
-    e->part = (uint8_t)part;
-    e->lay = (uint8_t)lay;
-    e->vel = (uint8_t)(on ? iclamp(vel, 1, 127) : 0);
-    e->rsv = take_left > 0.0f ? TAKE_TAG : 0u;
-    if (on) {
-        rec_open[note >> 5] |= 1u << (note & 31);
+    if (rec_put(t, note, 1, vel)) {
+        rec_open[note >> 5] |= bit;
         nopen++;
     }
-    loop_gen++;
 }
 
 /* ---- a take's own length (0.4.0, #69): with LAYERS on and a loop there, BARS is the next take's length.
@@ -980,13 +1054,10 @@ static void take_fit(void)                       /* at a take's start over a loo
         take_len = take_left = want;
 }
 
-static void loop_record(int note, int on, int vel);
 static void take_close(void)                     /* a short take, its length up: closed, and repeated out */
 {
     int i, k, n, copies = (int)(loop_len / take_len + 0.5f);
-    for (i = 0; i < 128; i++)                    /* (keys still down: their notes end here, in the take) */
-        if (rec_open[i >> 5] >> (i & 31) & 1u)
-            loop_record(i, 0, 0);
+    rec_end_all();
     n = nlev;
     for (i = 0; i < n; i++) {
         int j;
@@ -1022,14 +1093,20 @@ static void take_close(void)                     /* a short take, its length up:
 /* With LAYERS a take is played back note for note, past the arpeggiator, so what goes into it is what
  * the arpeggiator played, not the keys that were held. */
 static int arp_recorded(void) { return layers() && st.ip[cur_i].arp[0] != 0; }
+/* what a take takes down: while it runs everything, and after it the end of a note it still has open */
+static int rec_takes(int note, int on)
+{
+    return loop_state == LOOP_REC || loop_state == LOOP_DUB || (loop_state == LOOP_PLAY && !on && rec_has(note));
+}
 static void arp_take(int note, int on, int vel)
 {
-    if (arp_recorded() && st.seq[0] != SEQ_STEP && (loop_state == LOOP_REC || loop_state == LOOP_DUB))
+    if (arp_recorded() && st.seq[0] != SEQ_STEP && rec_takes(note, on))
         loop_record(note, on, vel);
 }
 
 static void loop_stop(void)
 {
+    rec_end_all();
     rec_forget();
     loop_release();
     loop_state = nlev ? LOOP_IDLE : LOOP_EMPTY;
@@ -1335,7 +1412,7 @@ static void eff_note(int note, int on, int vel, int from_midi)
         loop_state = LOOP_REC;
         arp_acc = 1e9f;
     }
-    if ((loop_state == LOOP_REC || loop_state == LOOP_DUB) && !arp_recorded())
+    if (rec_takes(note, on) && !arp_recorded())
         loop_record(note, on, vel);
     route(note, on, vel, from_midi);
 }
@@ -1539,14 +1616,14 @@ static void handle(uint32_t e)
             loop_state = LOOP_ARMED;
             break;
         case LOOP_ARMED: loop_state = nlev ? LOOP_IDLE : LOOP_EMPTY; break;
-        case LOOP_REC: loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
-        case LOOP_PLAY: loop_state = LOOP_DUB; take_fit(); break;
+        case LOOP_REC: rec_end_all(); loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
+        case LOOP_PLAY: rec_end_all(); loop_state = LOOP_DUB; take_fit(); break;
         default:
             if (take_left > 0.0f) {
                 take_close();                    /* (closed early: what it has, repeated out all the same) */
                 break;
             }
-            loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
+            rec_end_all(); loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
         }
         break;
     case EV_PLAY:
@@ -2184,6 +2261,7 @@ static void block(f32 *L, f32 *R)
                     v->tail = tail;
                 }
                 v->last = s * g + tail;
+                v->lv = maxf(absf(v->last), v->lv * 0.97f);
                 if (v->stage == 4 && v->env <= 0.0f) {
                     v->stage = 0;
                     v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
