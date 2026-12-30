@@ -81,10 +81,42 @@ SMALL void opt_pack(void)
     st.rsv[3] = (uint8_t)(opt[OPT_TRANS] + 4u);  /* (4..28: never 0, so 0 is an older state's "none") */
 }
 
+/* mix[1]: STYLE's low three bits, VOICING << 3, STYLE's other two << 6. mix[2]: TYPE, SPEED << 4, its bit 1 flipped so an older state's 0 is 30 ms. */
+uint8_t chord_set[NINST][4];
+
+SMALL void chord_unpack(void)
+{
+    int i, j;
+    for (i = 0; i < NINST; i++) {
+        uint8_t *c = chord_set[i];
+        c[CH_STYLE] = (uint8_t)((st.ip[i].mix[1] & 7u) | (st.ip[i].mix[1] >> 6) << 3);
+        c[CH_VOICE] = st.ip[i].mix[1] >> 3 & 7u;
+        c[CH_TYPE] = st.ip[i].mix[2] & 15u;
+        c[CH_SPEED] = (uint8_t)(((st.ip[i].mix[2] >> 4 & 7u) ^ 2u) | (st.ip[i].mix[2] >> 7) << 3);
+        for (j = 0; j < 4; j++)
+            if (c[j] > pages[PG_CHORD].p[j].max)   /* (not page_param: knob 4 turns into ARP's RATE) */
+                c[j] = 0;
+        if (st.ip[i].arp[0])
+            c[CH_STYLE] = CHS_OFF;
+    }
+    chord_pack();
+}
+
+SMALL void chord_pack(void)
+{
+    int i;
+    for (i = 0; i < NINST; i++) {
+        const uint8_t *c = chord_set[i];
+        st.ip[i].mix[1] = (uint8_t)((c[CH_STYLE] & 7u) | c[CH_VOICE] << 3 | (c[CH_STYLE] >> 3) << 6);
+        st.ip[i].mix[2] = (uint8_t)(c[CH_TYPE] | ((c[CH_SPEED] & 7u) ^ 2u) << 4 | (c[CH_SPEED] >> 3) << 7);
+    }
+}
+
 SMALL void h1_init(uint32_t sample_rate)
 {
     defaults();
     opt_unpack();
+    chord_unpack();
     eng_init(sample_rate);
     ui_init();
     song_saved = song_hash();
@@ -245,6 +277,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             inst_default(i);
     }
     opt_unpack();                                /* (0.3.0 and before kept zeros there: every setting as it was) */
+    chord_unpack();
     st.ninst = NINST;
     st.version = H1_VERSION;
     if (st.inst >= NINST) st.inst = 0;

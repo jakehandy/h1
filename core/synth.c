@@ -141,11 +141,16 @@ static const uint16_t SCALE_MASK[] = {
     0x4E9,      /* BLUES */
     0x6AD,      /* DORIAN */
     0x555,      /* WHOLE */
+    0x6B5,      /* MIXO    (new ones go last: a saved state holds the number) */
+    0xAD5,      /* LYDIAN */
+    0x5AB,      /* PHRYG */
+    0x9AD,      /* HMINOR  harmonic minor */
 };
+#define NSCALE ((int)(sizeof SCALE_MASK / sizeof *SCALE_MASK))
 
 int scale_snap(int note)
 {
-    uint32_t mask = SCALE_MASK[st.keys[1] < 8 ? st.keys[1] : 0];
+    uint32_t mask = SCALE_MASK[st.keys[1] < NSCALE ? st.keys[1] : 0];
     int root = st.keys[0] % 12, i;
     for (i = 0; i < 12; i++) {
         int pc = ((note - i - root) % 12 + 12) % 12;
@@ -334,6 +339,20 @@ static int arp_ncur;
 static int arp_was;
 static const f32 RATE_TICKS[6] = {96.0f, 48.0f, 32.0f, 24.0f, 16.0f, 12.0f};
 
+/* MODE, in the ARP page's order (saved: new ones go on the end) */
+enum { AR_OFF, AR_UP, AR_DOWN, AR_UPDN, AR_RAND, AR_ORDER, AR_PULSE, AR_DNUP, AR_IN, AR_OUT, AR_THUMB, AR_PINKY,
+       AR_LEAP, AR_TWICE, AR_OCTS, AR_DUO, AR_OOMPA, AR_WALK, AR_SHUF, AR_GALOP, AR_TRES };
+
+/* what each repeating CHORD STYLE, from CHS_ARP on, arpeggiates it as */
+static const uint8_t CHORD_ARP[NCHSTYLE - CHS_ARP] = {AR_UP, AR_DOWN, AR_UPDN, AR_DNUP, AR_IN, AR_OUT, AR_THUMB, AR_PINKY,
+    AR_LEAP, AR_TWICE, AR_OCTS, AR_DUO, AR_PULSE, AR_OOMPA, AR_WALK, AR_SHUF, AR_GALOP, AR_TRES};
+/* the MODE the arpeggiator runs in for the instrument in hand: ARP's own, or a repeating CHORD STYLE's (0: off) */
+static int arp_mode(void)
+{
+    int style = chord_set[cur_i][CH_STYLE];
+    return style >= CHS_ARP && style < NCHSTYLE ? CHORD_ARP[style - CHS_ARP] : st.ip[cur_i].arp[0];
+}
+
 static void arp_take(int note, int on, int vel);  /* (the loop recorder, below) */
 
 static void arp_release(void)
@@ -355,10 +374,27 @@ static void arp_play(int note, int vel)
     arp_cur[arp_ncur++] = (uint8_t)note;
 }
 
+/* pos: where among the held notes, octave above octave */
+static void arp_hit(const uint8_t *s, const uint8_t *sv, int n, int pos, int up)
+{
+    int note = s[pos % n] + 12 * (pos / n) + up;
+    if (note <= 127)
+        arp_play(note, sv[pos % n]);
+}
+
+static int arp_bounce(int k, int total)          /* 0 1 2 3 2 1 0 1 ... */
+{
+    int period = total > 1 ? 2 * total - 2 : 1, p = k % period;
+    return p < total ? p : period - p;
+}
+
 static void arp_fire(const InstParams *ip, f32 len)
 {
+    static uint8_t perm[64];                     /* SHUF: this round's order */
+    static int nperm;
+    static const uint8_t TRES_HITS[8] = {0, 1, 1, 1, 2, 2, 2, 3};
     uint8_t s[16], sv[16];
-    int n = nheld, i, j, range = iclamp(ip->arp[2], 1, 4), total, idx = 0, mode = ip->arp[0];
+    int n = nheld, i, j, k, p, range = iclamp(ip->arp[2], 1, 4), total, mode = arp_mode();
     f32 gate = (f32)ip->arp[3] * 0.01f;
     arp_release();
     if (!n)
@@ -367,7 +403,7 @@ static void arp_fire(const InstParams *ip, f32 len)
         s[i] = held[i];
         sv[i] = held_vel[i];
     }
-    if (mode != 5)
+    if (mode != AR_ORDER)
         for (i = 1; i < n; i++) {                /* sort ascending */
             uint8_t x = s[i], xv = sv[i];
             for (j = i; j > 0 && s[j - 1] > x; j--) {
@@ -378,39 +414,86 @@ static void arp_fire(const InstParams *ip, f32 len)
             sv[j] = xv;
         }
     total = n * range;
-    if (mode == 6) {                             /* CHORD: everything held, octave walking */
-        int oct = arp_i % range;
-        for (i = 0; i < n; i++) {
-            int note = s[i] + 12 * oct;
-            if (note <= 127)
-                arp_play(note, sv[i]);
-        }
-        arp_i++;
-    } else {
-        int note;
-        switch (mode) {
-        case 2: idx = total - 1 - (arp_i % total); break;
-        case 3: {
-            int period = total > 1 ? 2 * total - 2 : 1, p = arp_i % period;
-            idx = p < total ? p : period - p;
-            break;
-        }
-        case 4: idx = (int)(rng_next(&eng_rng) % (uint32_t)total); break;
-        default: idx = arp_i % total; break;
-        }
-        arp_i++;
-        note = s[idx % n] + 12 * (idx / n);
-        if (note <= 127)
-            arp_play(note, sv[idx % n]);
-    }
+    k = arp_i++;
     arp_off = gate >= 0.995f ? 1e9f : len * maxf(0.06f, gate);
+    switch (mode) {
+    case AR_DOWN: p = total - 1 - k % total; break;
+    case AR_UPDN: p = arp_bounce(k, total); break;
+    case AR_DNUP: p = total - 1 - arp_bounce(k, total); break;
+    case AR_RAND: p = (int)(rng_next(&eng_rng) % (uint32_t)total); break;
+    case AR_IN:                                  /* lowest, highest, next lowest... to the middle */
+    case AR_OUT:                                 /* and the same from the middle */
+        i = k % total;
+        if (mode == AR_OUT)
+            i = total - 1 - i;
+        p = i & 1 ? total - 1 - i / 2 : i / 2;
+        break;
+    case AR_THUMB:                               /* the lowest between each of the others */
+    case AR_PINKY:                               /* the highest */
+        i = total > 1 ? k / 2 % (total - 1) : 0;
+        if (mode == AR_THUMB)
+            p = k & 1 ? (total > 1 ? i + 1 : 0) : 0;
+        else
+            p = k & 1 ? total - 1 : i;
+        break;
+    case AR_LEAP: p = (k / 2 % total + (k & 1) * 2) % total; break;   /* up one, skipping: 1 3 2 4 3 5 */
+    case AR_TWICE: p = k / 2 % total; break;
+    case AR_OCTS:                                /* each note, then its octave */
+        arp_hit(s, sv, n, k / 2 % total, 12 * (k & 1));
+        return;
+    case AR_DUO:                                 /* two at once, one apart */
+        arp_hit(s, sv, n, k % total, 0);
+        if ((k + 2) % total != k % total)
+            arp_hit(s, sv, n, (k + 2) % total, 0);
+        return;
+    case AR_PULSE:                               /* everything held, octave walking */
+        for (i = 0; i < n; i++)
+            arp_hit(s, sv, n, i, 12 * (k % range));
+        return;
+    case AR_OOMPA:                               /* the lowest, then the rest together */
+        if (!(k & 1))
+            arp_hit(s, sv, n, 0, 0);
+        else if (n == 1)
+            arp_hit(s, sv, n, 0, 12);
+        else
+            for (i = 1; i < n; i++)
+                arp_hit(s, sv, n, i, 12 * (k / 2 % range));
+        return;
+    case AR_WALK:                                /* a step up or down from the last */
+        p = k % total;
+        arp_i = p + (rng_next(&eng_rng) & 1u ? 1 : total - 1);
+        break;
+    case AR_SHUF:                                /* every note once a round, in any order */
+        if (k % total == 0 || nperm != total) {
+            nperm = total;
+            for (i = 0; i < total; i++) {
+                j = (int)(rng_next(&eng_rng) % (uint32_t)(i + 1));
+                perm[i] = perm[j];
+                perm[j] = (uint8_t)i;
+            }
+        }
+        p = perm[k % total];
+        break;
+    case AR_GALOP:                               /* x.xx */
+        if (k % 4 == 1)
+            return;
+        p = (k / 4 * 3 + (k % 4 ? k % 4 - 1 : 0)) % total;
+        break;
+    case AR_TRES:                                /* x..x..x. */
+        if (k % 8 % 3)
+            return;
+        p = (k / 8 * 3 + TRES_HITS[k % 8]) % total;
+        break;
+    default: p = k % total; break;               /* UP, ORDER */
+    }
+    arp_hit(s, sv, n, p, 0);
 }
 
 static void unlatch(void);
 static void arp_tick(const InstParams *ip, f32 dticks)
 {
     f32 step, sw, len;
-    if (ip->arp[0] == 0) {
+    if (!arp_mode()) {
         if (arp_was) {
             arp_release();
             arp_was = 0;
@@ -454,15 +537,15 @@ static void route(int note, int on, int vel, int from_midi)
     uint32_t bit = 1u << (note & 31);
     /* A note started straight (ARP off) is ended straight, whatever ARP has become since: the ARP turned on
      * while the key was down took its release into the held list, and the voice rang on (#56). */
-    if (!on && ((direct[note >> 5 & 3] & bit) || st.ip[cur_i].arp[0] == 0)) {
+    if (!on && ((direct[note >> 5 & 3] & bit) || !arp_mode())) {
         direct[note >> 5 & 3] &= ~bit;
         voice_off(note);
         if (!from_midi)
             mout(0, note, 0);
-        if (st.ip[cur_i].arp[0] == 0)
+        if (!arp_mode())
             return;
     }
-    if (st.ip[cur_i].arp[0] == 0) {
+    if (!arp_mode()) {
         voice_on(note, vel);
         direct[note >> 5 & 3] |= bit;
         if (!from_midi)
@@ -887,6 +970,8 @@ static void loop_tick(f32 dticks)
 }
 
 static int arp_recorded(void);
+static f32 rec_late;                             /* ticks since the strum's first note, while a later one is recorded */
+static int rec_again;                            /* a note let go only to be struck again: its end snaps as its start will */
 static void loop_record(int note, int on, int vel)
 {
     static const f32 Q[3] = {0.0f, 24.0f, 48.0f};
@@ -914,8 +999,11 @@ static void loop_record(int note, int on, int vel)
         part = rec_part[note] ? rec_part[note] : live_part();
         lay = layer_of(rec_lay[note], part);     /* (a note-on from an earlier take: its layer may be another's now) */
     }
-    if (on && q > 0.0f) {
-        t = (f32)ifloor(t / q + 0.5f) * q;
+    if ((on || rec_again) && q > 0.0f) {         /* (a strum snaps as one: its first note to the grid, the rest after it) */
+        t -= rec_late;
+        if (t < 0.0f)
+            t += loop_len;
+        t = (f32)ifloor(t / q + 0.5f) * q + rec_late;
         if (t >= loop_len)
             t -= loop_len;
     }
@@ -1021,7 +1109,7 @@ static void take_close(void)                     /* a short take, its length up:
 
 /* With LAYERS a take is played back note for note, past the arpeggiator, so what goes into it is what
  * the arpeggiator played, not the keys that were held. */
-static int arp_recorded(void) { return layers() && st.ip[cur_i].arp[0] != 0; }
+static int arp_recorded(void) { return layers() && arp_mode() != 0; }
 static void arp_take(int note, int on, int vel)
 {
     if (arp_recorded() && st.seq[0] != SEQ_STEP && (loop_state == LOOP_REC || loop_state == LOOP_DUB))
@@ -1272,13 +1360,231 @@ static void eff_note(int note, int on, int vel, int from_midi)
     route(note, on, vel, from_midi);
 }
 
+/* ---- chords (the CHORD page): one key, several notes ------------------------------------------
+ * Ahead of the recorder, so a loop or a step holds the notes that were heard, and plays them back whatever
+ * the page says by then. A key's notes are kept until it is let go: they end even if the page has changed. */
+#define NCHORD 8                 /* keys with a chord down at once; more play nothing (there are eight voices) */
+#define CHORD_NOTES 24           /* HAND's eight (three, four added, BASS), over HARP's three octaves */
+static const uint8_t CHORD_IV[][4] = {           /* from TYPE 2 on: semitones over the key (KEY, KEY7: from the scale) */
+    {0, 4, 7, 0}, {0, 3, 7, 0}, {0, 4, 7, 10}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 5, 7, 0}, {0, 2, 7, 0},
+    {0, 4, 7, 9}, {0, 4, 7, 14}, {0, 3, 6, 0}, {0, 4, 8, 0}, {0, 7, 12, 0}};
+static const f32 STRUM_S[CHSP_SYNC] = {0.010f, 0.020f, 0.030f, 0.045f, 0.060f, 0.090f, 0.130f, 0.200f};
+static const uint8_t STRUM_TICKS[6] = {12, 16, 24, 32, 48, 96};  /* from CHSP_SYNC on: 1/32 to 1/4 */
+typedef struct Chord {
+    uint8_t n, done;             /* its notes (0: free), and how many have been struck */
+    uint8_t key, vel, midi, note[CHORD_NOTES];
+    uint8_t type, down;          /* TYPE, or what the chord keys made it; struck from the top */
+    uint8_t sync;                /* gap and wait are in ticks, not seconds */
+    f32 gap, wait, late;         /* between notes, and to the next; ticks since the first */
+} Chord;
+static Chord chords[NCHORD];
+static uint8_t chord_on[128];    /* how many of the keys down hold each note */
+static int chord_alt;
+static uint32_t hand_mods;       /* the chord keys down */
+
+int chord_hand(uint32_t mods)
+{
+    switch (mods & HAND_TYPES) {
+    case 0: return CHT_KEY;
+    case 0x08: return CHT_MIN;
+    case 0x20: return CHT_MAJ;
+    case 0x28: return CHT_SUS4;
+    case 0x22: return CHT_AUG;
+    default: return CHT_DIM;
+    }
+}
+
+/* KEY and KEY7: every other note of the scale, up from the key (or from the scale's note under it). The scales of
+ * five and six notes take the chords of the major or minor they come from; CHROM is ROOT's major. */
+static APART int chord_key(int note, int tr, uint8_t *out, int want)
+{
+    static const uint8_t FROM[NSCALE] = {1, 1, 2, 1, 2, 2, 6, 7, 8, 9, 10, 11};
+    uint32_t mask = SCALE_MASK[FROM[st.keys[1] < NSCALE ? st.keys[1] : 0]];
+    int pc = ((note - tr - st.keys[0]) % 12 + 12) % 12, n = 0, k = 0, i;
+    while (!(mask >> pc & 1u)) {                 /* (0 is in every scale) */
+        pc--;
+        note--;
+    }
+    for (i = 0; n < want; i++)
+        if (mask >> (pc + i) % 12 & 1u) {
+            if (!(k & 1))
+                out[n++] = (uint8_t)iclamp(note + i, 0, 255);
+            k++;
+        }
+    return n;
+}
+
+static APART int chord_build(int key, int midi, int type, uint32_t mods, uint8_t *out)
+{
+    const uint8_t *c = chord_set[cur_i];
+    uint8_t v[CHORD_NOTES];
+    int n = 0, m = 0, i, j, x;
+    if (type < 2)
+        n = chord_key(key, midi ? 0 : opt[OPT_TRANS] - TRANS_MID, v, 3 + type);   /* (TRANSP moves the panel's keys, and their scale) */
+    else
+        for (i = 0; i < 4; i++)
+            if (!i || CHORD_IV[type - 2][i])
+                v[n++] = (uint8_t)(key + CHORD_IV[type - 2][i]);
+    for (i = 0; i < HAND_KEYS; i += 2)           /* the white chord keys: 6, 7, MAJ7, 9 */
+        if (mods >> i & 1u)
+            v[n++] = (uint8_t)(v[0] + (i < 6 ? 9 + i / 2 : 14));
+    switch (c[CH_VOICE]) {
+    case 2: v[1] = (uint8_t)(v[1] + 12);         /* 2ND: the two lowest up an octave */ /* fall through */
+    case 1: v[0] = (uint8_t)(v[0] + 12); break;  /* 1ST: the lowest */
+    case 3: v[1] = (uint8_t)(v[1] + 12); break;  /* OPEN */
+    case 4: if (v[0] >= 12) { v[n] = (uint8_t)(v[0] - 12); n++; } break;   /* BASS */
+    default: break;
+    }
+    for (i = 0; i < n; i++) {                    /* in order, one of each, what MIDI has */
+        x = v[i];
+        for (j = 0; j < m && out[j] != x; j++)
+            ;
+        if (x > 127 || j < m)
+            continue;
+        for (j = m++; j > 0 && out[j - 1] > x; j--)
+            out[j] = out[j - 1];
+        out[j] = (uint8_t)x;
+    }
+    i = chord_set[cur_i][CH_STYLE];
+    n = m;                                       /* UP2 and HARP: the same again, higher (each above the last) */
+    for (j = 1; j <= (i == CHS_HARP ? 2 : i == CHS_UP2 ? 1 : 0); j++)
+        for (x = 0; x < n; x++)
+            if (out[x] + 12 * j <= 127 && out[x] + 12 * j > out[m - 1] && m < CHORD_NOTES) {
+                out[m] = (uint8_t)(out[x] + 12 * j);
+                m++;
+            }
+    return m;
+}
+
+static APART void chord_strike(Chord *c)
+{
+    int note = c->note[c->done++];
+    rec_late = c->late;
+    if (chord_on[note]++) {                      /* another key holds it: struck again */
+        rec_again = 1;
+        eff_note(note, 0, 0, c->midi);
+        rec_again = 0;
+    }
+    eff_note(note, 1, c->vel, c->midi);
+    rec_late = 0.0f;
+}
+
+static APART void chord_end(Chord *c)
+{
+    int i;
+    for (i = 0; i < c->done; i++)
+        if (chord_on[c->note[i]] && !--chord_on[c->note[i]])
+            eff_note(c->note[i], 0, 0, c->midi);
+    c->n = c->done = 0;
+}
+
+static void chords_end(void)
+{
+    int i;
+    for (i = 0; i < NCHORD; i++)
+        chord_end(&chords[i]);
+}
+
+static void chord_tick(f32 dt, f32 dticks)       /* the strums under way */
+{
+    int i;
+    for (i = 0; i < NCHORD; i++) {
+        Chord *c = &chords[i];
+        if (c->done >= c->n)
+            continue;
+        c->late += dticks;
+        c->wait -= c->sync ? dticks : dt;
+        while (c->done < c->n && c->wait <= 0.0f) {
+            chord_strike(c);
+            c->wait += chord_set[cur_i][CH_STYLE] == CHS_SLOP ? c->gap * (0.2f + (f32)(rng_next(&eng_rng) & 255u) * (1.6f / 255.0f))
+                                                          : c->gap;
+        }
+    }
+}
+
+/* its notes put in the order they are struck in, and the first struck (or all of them) */
+static APART void chord_go(Chord *c)
+{
+    int i, rnd = chord_set[cur_i][CH_STYLE] == CHS_RAND, end = c->n - 1;
+    for (i = 0; i < end; i++) {
+        int j = rnd ? i + (int)(rng_next(&eng_rng) % (uint32_t)(c->n - i)) : end - i;
+        uint8_t x = c->note[i];
+        if (!rnd && (!c->down || j <= i))
+            break;
+        c->note[i] = c->note[j];
+        c->note[j] = x;
+    }
+    c->wait = c->gap;
+    c->late = 0.0f;
+    if (c->done < c->n)
+        chord_strike(c);
+    while (c->done < c->n && c->gap <= 0.0f)
+        chord_strike(c);
+}
+
+/* TYPE HAND: a chord key goes down or up. It is for the next key played: a chord that sounds stays as it is. Only a
+ * repeating STYLE takes it at once, from its next step: a black key is what the chord becomes, a white one alone
+ * adds to what it is. (Not while steps are written: the step would keep the old notes too.) */
+static APART void hand_key(int key, int down)
+{
+    int i;
+    hand_mods = down ? hand_mods | 1u << key : hand_mods & ~(1u << key);
+    if (!down || chord_set[cur_i][CH_STYLE] < CHS_ARP || (st.seq[0] == SEQ_STEP && step_write))
+        return;
+    for (i = 0; i < NCHORD; i++) {
+        Chord *c = &chords[i], was = *c;
+        if (!c->n)
+            continue;
+        if (hand_mods & HAND_TYPES)
+            c->type = (uint8_t)chord_hand(hand_mods);
+        c->n = (uint8_t)chord_build(c->key, c->midi, c->type, hand_mods, c->note);
+        c->done = 0;
+        chord_go(c);                             /* (the new before the old go: the arpeggiator is never left empty, */
+        chord_end(&was);                         /* which would start it again) */
+    }
+}
+
+static APART void key_note(int key, int on, int vel, int midi)
+{
+    int style = chord_set[cur_i][CH_STYLE], type = chord_set[cur_i][CH_TYPE], i;
+    Chord *c = 0;
+    for (i = 0; i < NCHORD; i++)
+        if (chords[i].n && chords[i].key == key) {
+            chord_end(&chords[i]);
+            if (!on)
+                return;
+        }
+    if (!on || !style) {
+        eff_note(key, on, vel, midi);
+        return;
+    }
+    for (i = 0; i < NCHORD && !c; i++)
+        if (!chords[i].n)
+            c = &chords[i];
+    if (!c)
+        return;
+    c->type = (uint8_t)(type == CHT_HAND ? chord_hand(hand_mods) : type);
+    c->n = (uint8_t)chord_build(key, midi, c->type, type == CHT_HAND ? hand_mods : 0u, c->note);
+    c->key = (uint8_t)key;
+    c->vel = (uint8_t)vel;
+    c->midi = (uint8_t)midi;
+    c->down = style == CHS_DOWN || (style == CHS_ALT && (chord_alt ^= 1) == 0);
+    /* (a step has one time for all its notes: writing steps, all at once) */
+    i = chord_set[cur_i][CH_SPEED];
+    c->sync = i >= CHSP_SYNC;
+    c->gap = style == CHS_BLOCK || style >= CHS_ARP || (st.seq[0] == SEQ_STEP && step_write) ? 0.0f
+           : c->sync ? (f32)STRUM_TICKS[i - CHSP_SYNC]
+                     : STRUM_S[i] * (style == CHS_HARP ? 0.5f : 1.0f);  /* (HARP sweeps twice as fast; in time, it keeps time) */
+    chord_go(c);
+}
+
 static uint32_t latched_midi[4];                 /* (which latched notes came in over MIDI: their note-off is not sent) */
 static void unlatch(void)
 {
     int n;
     for (n = 0; n < 128; n++)
         if (latched[n >> 5] & (1u << (n & 31)))
-            eff_note(n, 0, 0, (int)(latched_midi[n >> 5] >> (n & 31) & 1u));
+            key_note(n, 0, 0, (int)(latched_midi[n >> 5] >> (n & 31) & 1u));
     latched[0] = latched[1] = latched[2] = latched[3] = 0;
     latched_midi[0] = latched_midi[1] = latched_midi[2] = latched_midi[3] = 0;
 }
@@ -1303,7 +1609,7 @@ static void sustain(int down)
 }
 
 /* KEYS HOLD: OFF, ON (what is played stays until the next), ARP (the same, only while the ARP runs) */
-static int hold_on(void) { return st.keys[3] == 1 || (st.keys[3] == 2 && st.ip[cur_i].arp[0]); }
+static int hold_on(void) { return st.keys[3] == 1 || (st.keys[3] == 2 && arp_mode()); }
 
 static void live_note(int note, int on, int vel, int from_midi)
 {
@@ -1315,7 +1621,7 @@ static void live_note(int note, int on, int vel, int from_midi)
         return;
     }
     if (!hold_on()) {
-        eff_note(note, on, vel, from_midi);
+        key_note(note, on, vel, from_midi);
         return;
     }
     if (on) {
@@ -1326,7 +1632,7 @@ static void live_note(int note, int on, int vel, int from_midi)
             latched[note >> 5] |= 1u << (note & 31);
             if (from_midi)
                 latched_midi[note >> 5] |= 1u << (note & 31);
-            eff_note(note, 1, vel, from_midi);
+            key_note(note, 1, vel, from_midi);
         }
     } else if (phys_down > 0)
         phys_down--;
@@ -1340,6 +1646,7 @@ static void panic(int from_midi)
                                                   * the two would trade it for ever) */
         eng_mout3(0xB0u, 123u, 0u);
     unlatch();
+    chords_end();
     loop_release();
     step_release();
     step_gesture = 0;
@@ -1403,10 +1710,14 @@ static void handle(uint32_t e)
     case EV_CUE: cue_start(a); break;
     case EV_SUSTAIN: sustain(a & 1); break;
     case EV_CLEAR_LAY: clear_layer(a); break;
+    case EV_HAND:
+        hand_key((a & 127) % HAND_KEYS, a >> 7);
+        break;
     case EV_UNLATCH: unlatch(); phys_down = 0; break;
     case EV_INST:
         if (a < NINST && a != cur_i) {
             unlatch();
+            chords_end();
             nheld = 0;
             arp_release();
             layers_close();                      /* (what is played on the next instrument is a layer of its own) */
@@ -1932,6 +2243,7 @@ static void block(f32 *L, f32 *R)
     ip = &st.ip[cur_i];                          /* (LAYERS: an event may have changed the instrument in hand) */
     live = live_part();
     if (pending_i < 0) {
+        chord_tick(dt, dticks);
         if (st.seq[0] == SEQ_STEP) step_tick(dticks);
         else loop_tick(dticks);
         free_tick(dticks);

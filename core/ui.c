@@ -25,13 +25,23 @@
 #include "internal.h"
 
 /* ---- pages ------------------------------------------------------------------------------ */
-static const char *const O_ARPMODE[] = {"OFF", "UP", "DOWN", "UPDN", "RAND", "ORDER", "CHORD"};
+static const char *const O_ARPMODE[] = {"OFF", "UP", "DOWN", "UPDN", "RAND", "ORDER", "PULSE", "DNUP", "IN", "OUT",
+                                        "THUMB", "PINKY", "LEAP", "TWICE", "OCTS", "DUO", "OOMPA", "WALK", "SHUF", "GALOP", "TRES"};
+static const char *const O_CHSTYLE[] = {"OFF", "BLOCK", "UP", "DOWN", "ALT", "RAND", "UP2", "HARP", "SLOP",
+    "ARPUP", "ARPDN", "UPDN", "DNUP", "IN", "OUT", "THUMB", "PINKY", "LEAP", "TWICE", "OCTS", "DUO", "PULSE", "OOMPA", "WALK", "SHUF",
+    "GALOP", "TRES"};
+typedef char every_chord_style_is_named[sizeof O_CHSTYLE / sizeof O_CHSTYLE[0] == NCHSTYLE ? 1 : -1];
+static const char *const O_CHTYPE[] = {"KEY", "KEY7", "MAJ", "MIN", "7", "MAJ7", "MIN7", "SUS4", "SUS2", "6", "ADD9", "DIM", "AUG", "5", "HAND"};
+static const char *const O_CHVOICE[] = {"ROOT", "1ST", "2ND", "OPEN", "BASS"};
+static const char *const O_CHSPEED[] = {"10MS", "20MS", "30MS", "45MS", "60MS", "90MS", "130MS", "200MS",
+                                        "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4"};
 static const char *const O_RATE[] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
 static const char *const O_SHAPE[] = {"SINE", "TRI", "RAMP", "SQR", "STEP", "DRIFT"};
 static const char *const O_TARGET[] = {"PITCH", "K1", "K2", "K3", "K4", "LEVEL", "PAN"};
 static const char *const O_TIME[] = {"1/32", "1/16", "1/8T", "1/8", "3/16", "1/4", "3/8", "1/2"};
 static const char *const O_ROOT[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE"};
+static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE",
+                                        "MIXO", "LYDIAN", "PHRYG", "HMINOR"};
 static const char *const O_ONOFF[] = {"OFF", "ON"};
 static const char *const O_BARS[] = {"1", "2", "4", "8", "16", "32", "64", "128"};
 static const char *const O_QUANT[] = {"FREE", "1/16", "1/8"};
@@ -54,7 +64,7 @@ const PageDef pages[NPAGE] = {
     {"HOME", {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
     {"FX", {{"ECHO", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME},
             {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TONE", PK_PCT, 100, 0, -50, 0}}},
-    {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
+    {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 11, 0, 0, O_SCALE},
               {"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
              {"SUSTAIN", PK_PCT, 100, 0, 0, 0}, {"RELEASE", PK_PCT, 100, 0, 0, 0}}},
@@ -62,7 +72,7 @@ const PageDef pages[NPAGE] = {
              {"DEPTH", PK_PCT, 100, 0, 0, 0}, {"TO", PK_ENUM, 6, 0, 0, O_TARGET}}},
     {"GLOBAL", {{"TEMPO", PK_INT, 240, 40, 0, 0}, {"SWING", PK_PCT, 100, 0, 0, 0},
                 {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
-    {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
+    {"ARP", {{"MODE", PK_ENUM, 20, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
     {"SEQ", {{"MODE", PK_ENUM, 1, 0, 0, O_SEQMODE}, {"BARS", PK_ENUM, 7, 0, 0, O_BARS},
              {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"SNAP", PK_ENUM, 2, 0, 0, O_QUANT}}},
@@ -74,6 +84,8 @@ const PageDef pages[NPAGE] = {
     /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
+    {"CHORD", {{"STYLE", PK_ENUM, NCHSTYLE - 1, 0, 0, O_CHSTYLE}, {"TYPE", PK_ENUM, CHT_HAND, 0, 0, O_CHTYPE},
+               {"VOICING", PK_ENUM, 4, 0, 0, O_CHVOICE}, {"SPEED", PK_ENUM, CHSP_SYNC + 5, 0, 0, O_CHSPEED}}},
 };
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
@@ -84,6 +96,8 @@ const ParamDef *page_param(int pg, int i)
 {
     if (pg == PG_SEQ && i == 3 && st.seq[0] == SEQ_STEP)
         return &P_GRID;
+    if (pg == PG_CHORD && i == CH_SPEED && chord_set[st.inst][CH_STYLE] >= CHS_ARP)
+        return &pages[PG_ARP].p[1];
     return &pages[pg].p[i];
 }
 
@@ -101,6 +115,7 @@ uint8_t *page_value(int pg, int i)
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return &opt[4 + i];
     case PG_PLAY: return &opt[8 + i];
+    case PG_CHORD: return i == CH_SPEED && chord_set[st.inst][CH_STYLE] >= CHS_ARP ? &ip->arp[1] : &chord_set[st.inst][i];
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
@@ -527,6 +542,37 @@ static APART void draw_layview(void)
     }
 }
 
+/* TYPE HAND: the lowest keys pick the chord, the rest play it */
+#define KEY_HAND 255u                            /* key_note[] of one that went down as a chord key */
+static int hand_on(void) { return chord_set[st.inst][CH_STYLE] && chord_set[st.inst][CH_TYPE] == CHT_HAND; }
+static uint32_t hand_down(void)
+{
+    uint32_t m = 0;
+    int k;
+    for (k = 0; k < HAND_KEYS; k++)
+        if (key_down[k] && key_note[k] == KEY_HAND)
+            m |= 1u << k;
+    return m;
+}
+
+static APART void hand_press(int key)
+{
+    static const char *const ADD[4] = {" 6", " 7", " M7", " 9"};
+    uint32_t m;
+    char *d;
+    int i;
+    key_down[key] = 1;
+    key_note[key] = KEY_HAND;
+    eng_post(EV_HAND, key | 128);
+    m = hand_down();
+    toast(m & HAND_TYPES ? O_CHTYPE[chord_hand(m)] : "ADD", 0, 0, 0, -1);
+    for (d = toast_s; *d; d++)
+        ;
+    for (i = 0; i < 4; i++)
+        if (m >> (2 * i) & 1u)
+            d = put_s(d, ADD[i]);
+}
+
 SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
@@ -537,13 +583,20 @@ SMALL void h1_key(int key, int down)
         int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
         if (key_down[key])
             return;
+        if (key < HAND_KEYS && hand_on()) {
+            hand_press(key);
+            return;
+        }
         note = iclamp(note, 0, 127);
         key_down[key] = 1;
         key_note[key] = (uint8_t)note;
         eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */
     } else if (key_down[key]) {
         key_down[key] = 0;
-        eng_post(EV_NOTE_OFF, key_note[key]);
+        if (key_note[key] == KEY_HAND)
+            eng_post(EV_HAND, key);
+        else
+            eng_post(EV_NOTE_OFF, key_note[key]);
     }
 }
 
@@ -689,6 +742,8 @@ SMALL void h1_button(int btn, int down)
             open_page(PG_GLO);
         if (btn == H1_BTN_SEQ)
             open_page(PG_SEQ);
+        if (btn == H1_BTN_ARP)
+            open_page(PG_ARP);
         if (btn == H1_BTN_HOME) {
             if (page == PG_HOME)
                 name_t = 0.0f;
@@ -748,7 +803,6 @@ SMALL void h1_button(int btn, int down)
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;
-    case H1_BTN_ARP: open_page(PG_ARP); break;
     case H1_BTN_PLAY:
         lv_used = 0;
         lv_key = -1;
@@ -846,6 +900,10 @@ static APART void holds(void)
         toast(O_CLICK[st.seq[5]], 0, 0, 0, -1);
         mark_dirty();
     }
+    if ((btn_held & (1u << H1_BTN_ARP)) && !btn_fired[H1_BTN_ARP] && now - btn_ms[H1_BTN_ARP] > 550u) {
+        btn_fired[H1_BTN_ARP] = 1;
+        open_page(PG_CHORD);
+    }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
     if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
@@ -861,6 +919,7 @@ static APART void holds(void)
         int alg = st.ip[st.inst].algo, i;
         btn_fired[H1_BTN_SAVE] = 2;
         st.ip[st.inst] = insts[st.inst]->def;
+        chord_unpack();
         knobs_default(st.inst, -1);
         vis.algo_prev = alg;
         vis.algo = st.ip[st.inst].algo;
@@ -877,6 +936,7 @@ static APART void holds(void)
             st.ip[i] = insts[i]->def;
             knobs_default(i, -1);
         }
+        chord_unpack();
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 112;
         st.glo[1] = 0;
@@ -973,6 +1033,14 @@ static APART void set_param(int i, int v)
     *q = (uint8_t)v;
     if (page == PG_KEYS && i == 3 && v != 1)
         eng_post(EV_UNLATCH, 0);
+    if (page == PG_CHORD || (page == PG_ARP && i == 0)) {    /* ARP or CHORD: one on, the other off */
+        uint8_t *other = page == PG_ARP ? &chord_set[st.inst][CH_STYLE] : &st.ip[st.inst].arp[0];
+        if (i == 0 && v && *other) {
+            *other = 0;
+            toast(page == PG_ARP ? "CHORD OFF" : "ARP OFF", 0, 0, 0, -1);
+        }
+        chord_pack();
+    }
     if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
@@ -1367,6 +1435,8 @@ static void draw_page(void)
         put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
     }
+    if (page == PG_ARP || page == PG_CHORD)
+        g_text(13.0f, 43.0f, page == PG_ARP ? "HOLD ARP: CHORD" : hand_on() ? "F TO B: PICK  C UP: PLAY" : "TAP ARP: ARP", 8.0f, 1.0f, 0.5f * intro, 0);
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
          * as a marquee, still for a moment when the page opens, then round and round. */
@@ -1398,7 +1468,7 @@ static void draw_page(void)
         g_mode(G_MAX);
     }
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
-        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page || (i == PG_ARP && page == PG_CHORD) ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
@@ -1670,9 +1740,13 @@ const uint8_t *h1_framebuffer(void) { return g_fb; }
 const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
+static uint32_t key_mid;
+uint32_t h1_key_mid(void) { return key_mid; }
+
 uint32_t h1_key_leds(void)
 {
     uint32_t m;
+    key_mid = 0;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
     if (layview_on())
@@ -1686,9 +1760,14 @@ uint32_t h1_key_leds(void)
             if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
                 m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone) */
         }
-        return m ^ eng_sounding_lo();
+        m ^= eng_sounding_lo();
+    } else
+        m = eng_sounding_lo();
+    if (hand_on()) {                             /* the chord keys: half lit, to stand apart; full while down */
+        key_mid = (1u << HAND_KEYS) - 1u;
+        m = (m & ~key_mid) | hand_down();
     }
-    return eng_sounding_lo();
+    return m;
 }
 
 uint32_t h1_button_leds(void)
@@ -1699,6 +1778,8 @@ uint32_t h1_button_leds(void)
     if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
+        m |= 1u << H1_BTN_ARP;
+    if (page == PG_CHORD || chord_set[st.inst][CH_STYLE])      /* (chords on: lit all the time, not on the beat) */
         m |= 1u << H1_BTN_ARP;
     if (st.hud) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;

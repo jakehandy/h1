@@ -70,7 +70,7 @@ typedef struct InstParams {
     uint8_t arp[4];              /* mode, rate, range, gate */
     uint8_t mix[3];              /* [IP_CUT] 0..100: how far the instrument is turned down. Its volume is 100 less
                                   * that, kept this way round so a state saved before there was one (a zero here)
-                                  * is at full. The other two: spare, zero. */
+                                  * is at full. The other two: the CHORD page, packed (chord_pack), zero: off. */
 } InstParams;
 #define IP_CUT 0
 
@@ -251,8 +251,8 @@ extern const InstDef *const insts[NINST];
 static inline int part_ok(uint32_t p) { return PART_SOME(p) && PART_ALGO(p) < NALGOS(PART_INST(p)); }
 
 /* ---- settings pages ------------------------------------------------------------------- */
-enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_SEQ, PG_MIDI, PG_SETUP, PG_PLAY, NPAGE };
-#define PG_BUTTONS PG_MIDI       /* the pages from here on have no button: SELECT goes on to them from SEQ */
+enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_SEQ, PG_MIDI, PG_SETUP, PG_PLAY, PG_CHORD, NPAGE };
+#define PG_BUTTONS PG_MIDI       /* the pages from here on have no button: SELECT goes on to them from SEQ (CHORD: ARP held too) */
 
 /* The MIDI and SETUP pages' settings (0.3.1): each 0 as it was before them. Saved packed in H1State.rsv, so
  * the state stays version 9 and a 0.3.0 reads it (and leaves them off). */
@@ -264,6 +264,22 @@ extern uint8_t opt[NOPT];
 void opt_unpack(void);
 void opt_pack(void);
 #define EGGS_ON (!opt[OPT_EGGS])
+
+/* The CHORD page, each instrument's own: one key plays a chord. ARP or CHORD, never both (set_param). */
+enum { CH_STYLE, CH_TYPE, CH_VOICE, CH_SPEED };
+#define CHSP_SYNC 8              /* SPEEDs from here on are note lengths that follow TEMPO, before it milliseconds */
+enum { CHS_OFF, CHS_BLOCK, CHS_UP, CHS_DOWN, CHS_ALT, CHS_RAND,
+       CHS_UP2, CHS_HARP, CHS_SLOP,
+       CHS_ARP };                /* from here on: the chord arpeggiated for as long as the key is down, at ARP's RATE, RANGE and GATE */
+#define NCHSTYLE (CHS_ARP + 18)  /* (32 at most: five bits are saved) */
+/* TYPE HAND: the panel's lowest seven keys pick the chord (F 6, F# DIM, G 7, G# MIN, A MAJ7, A# MAJ, B 9; bit k: key k) */
+enum { CHT_KEY, CHT_MAJ = 2, CHT_MIN, CHT_SUS4 = 7, CHT_DIM = 11, CHT_AUG, CHT_HAND = 14 };
+#define HAND_KEYS 7
+#define HAND_TYPES 0x2Au         /* the black ones: the chord. The white ones add a note to it */
+int chord_hand(uint32_t mods);   /* the TYPE those keys make: CHT_KEY with no black one down */
+extern uint8_t chord_set[NINST][4];
+void chord_unpack(void);         /* from st.ip[].mix, for every instrument: after a load or a reset */
+void chord_pack(void);
 enum { PK_PCT, PK_ENUM, PK_INT };
 
 typedef struct ParamDef {
@@ -292,7 +308,8 @@ enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_REC, EV_PL
        EV_SEQ_MODE,              /* loop <-> step: stop whichever was running */
        EV_CUE,                   /* a: one of the cues below */
        EV_SUSTAIN,               /* MIDI's sustain pedal: a = 1 down, 0 up */
-       EV_CLEAR_LAY };           /* a = 1..NLAYER: what that layer holds, and the layer */
+       EV_CLEAR_LAY,             /* a = 1..NLAYER: what that layer holds, and the layer */
+       EV_HAND };                /* a chord key (TYPE HAND): a = the key, 128 more when it goes down */
 enum { LOOP_EMPTY, LOOP_IDLE, LOOP_ARMED, LOOP_REC, LOOP_PLAY, LOOP_DUB };
 enum { SEQ_LOOP, SEQ_STEP };
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };       /* the metronome: while recording, always, never */
