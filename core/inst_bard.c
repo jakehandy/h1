@@ -847,5 +847,5 @@ const InstDef inst_bard = {
     {"LUTE", "HARP", "PSALTERY", "GURDY", "REBEC", "SHAWM", "BAGPIPE", "ORGAN"},
     {{30, 35, 50, 10}, 0, {2, 55, 100, 46}, {0, 55, 0, 0}, {10, 4, 34, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    bard_block, bard_note, bard_render, bard_post, bard_draw,
+    bard_block, bard_note, bard_render, bard_post, bard_draw, 0,
 };

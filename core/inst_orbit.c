@@ -583,5 +583,5 @@ const InstDef inst_orbit = {
     {"NEBULA", "DRIFT", "PULSAR", "COMET", "QUASAR", "RADIO", "WARP", "HOLE"},
     {{55, 30, 35, 15}, 0, {34, 60, 85, 72}, {0, 55, 0, 0}, {30, 5, 66, 52}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    orbit_block, orbit_note, orbit_render, 0, orbit_draw,
+    orbit_block, orbit_note, orbit_render, 0, orbit_draw, 0,
 };

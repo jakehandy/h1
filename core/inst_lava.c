@@ -315,5 +315,5 @@ const InstDef inst_lava = {
     {"MOLTEN", "ACID", "SQUARE", "GROWL", "REED", "HOLLOW", "SHRED", "QUAKE", "HOOVER"},
     {{35, 50, 0, 30}, 0, {0, 55, 80, 30}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    lava_block, lava_note, lava_render, 0, lava_draw,
+    lava_block, lava_note, lava_render, 0, lava_draw, 0,
 };

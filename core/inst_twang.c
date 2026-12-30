@@ -404,5 +404,5 @@ const InstDef inst_twang = {
     {"HARP", "NYLON", "TWELVE", "SITAR", "BANJO", "KOTO", "BASS", "BOW"},
     {{25, 35, 45, 0}, 0, {0, 50, 100, 38}, {0, 55, 0, 0}, {14, 3, 22, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    twang_block, twang_note, twang_render, twang_post, twang_draw,
+    twang_block, twang_note, twang_render, twang_post, twang_draw, 0,
 };

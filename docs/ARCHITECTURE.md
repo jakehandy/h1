@@ -203,6 +203,14 @@ knobs stood, so nothing sounds different after an update. A step note with no pa
 to whichever instrument is in hand. An instrument's volume took a spare byte of version 6, so a
 v0.1.0 state loads as it is, at full, and a v0.1.0 firmware reads a newer state without minding.
 
+## The effects
+
+There is one echo and one reverb, and every instrument has its own way into them (`fx.c`). As an instrument goes
+into the mix `fx_send` puts its TONE on it and adds as much of it as its ECHO and SPACE say to two buses;
+`fx_block` runs the echo and the reverb on those and adds what they give. How long each goes on (the echo's
+feedback, the size of the room) is one number, the most that any instrument lately heard asks for. The stems
+are taken before `fx_send`.
+
 ## Controls as values
 
 `h1_control` reports what each encoder currently means (its name, range, value and value text)
