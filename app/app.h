@@ -31,6 +31,15 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 
+/* 1 kHz, in the timer's interrupt: the TRS jack's lost bytes (trs.h, #110) */
+#define APP_TICK
+void app_tick(void);
+
+/* The speaker's and the headphones' gain, 0..4096, put on after USB audio has had the sound (plat_usb_audio_full in
+ * app_init): MASTER and PLAY's MAX VOL are for the ears, and what a computer records is always at full level (#83, #93) */
+#define APP_GAIN(m) h1_gain(m)
+uint32_t h1_gain(uint32_t master);
+
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);
 void app_panic(void);

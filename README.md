@@ -147,13 +147,13 @@ it: the FM-1 isn't a sound card for the computer.
 
 | Channels | What's on them |
 |---|---|
-| 1-2 | The whole mix at the MASTER volume, the same as the speaker |
+| 1-2 | The whole mix, at full level: MASTER and MAX VOL only turn the speaker and the headphones |
 | 3-4 | Stem 1: the instrument of the first layer in the layer view |
 | 5-6 | Stem 2: the instrument of the next layer on another instrument |
 | 7-8 | Stem 3: the next one again |
 | 9-10 | Stem 4: everything else |
 
-Each stem is an instrument at its own volume and MASTER, dry: ECHO, SPACE, TONE, the metronome and
+Each stem is an instrument at its own volume, dry: ECHO, SPACE, TONE, the metronome and
 the cue voice are only on 1-2. With fewer than three instruments
 on the loop's layers, the instrument in hand takes the next free stem, so without LAYERS what you
 play is on 3-4. Two layers on the same instrument share its stem. A layer keeps its stem while muted, so a take
@@ -208,6 +208,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | MASTER | Volume of everything. A ring in the middle of the screen shows it while it turns, marked GLOBAL |
 | hold EDIT, turn MASTER or SELECT | Volume of the instrument in hand. The same ring, marked INSTRUMENT. MASTER sets it to where the knob stands, SELECT moves it a step a click. Holding EDIT alone shows where it stands |
 | hold SEQ | Swap LOOP and STEP |
+| GLO | The GLOBAL page also shows the battery: three bars, or `USB` while a computer powers the FM-1. `BATTERY LOW` comes up when the last bar goes |
 | hold GLO | Metronome: CLICK REC, CLICK ON, CLICK OFF |
 | SEQ + REC | LAYERS on and off (on by default): with it on, each take keeps its own instrument, algorithm and settings |
 | hold REC | Clear the loop or the pattern. With LAYERS on: clear what was recorded on the instrument in hand. Keep holding to three seconds and the screen asks `TAP REC: CLEAR ALL`: tap REC within three seconds to clear everything, or any other button to keep it |
@@ -248,7 +249,7 @@ while the pattern plays too, on the step the key's note landed on.
 | Knob | Setting | What it does |
 |---|---|---|
 | 1 | FX | EACH: every instrument has its own ECHO, SPACE and TONE, and a layer keeps them when you pick another instrument. ALL: every instrument gets the FX of the one in hand, and a change on the FX page goes to all of them. TIME is one setting for all either way, because there is one echo |
-| 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud |
+| 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud. USB audio stays at full level |
 | 3 | KEY VEL | The velocity the FM-1's own keys play at: 127 as before, or down to 32, to sit with an external keyboard's softer notes |
 | 4 | TRANSP | The panel's keys up or down to 12 semitones. Scale and root stay on the keys you play, so a shape you know plays in another key |
 
@@ -288,7 +289,8 @@ instrument in hand and its knobs save once nothing is sounding. The step pattern
 **SONG** makes parts of the layers and plays them one after another. In the layer view (PLAY held),
 mute the layers a part should leave out and press OCT+: that is a part. Make up to sixteen, then press
 EDIT to turn the song on. The loop plays one part a pass, the next as it comes round, and the last goes
-back to the first. OCT- takes the last part off. The view's title says `SONG 2/4` while it plays. With
+back to the first. While it's on, a tap on a layer's key takes that layer out of the part playing, or puts it
+back. OCT- takes the last part off. The view's title says `SONG 2/4` while it plays. With
 the song on, the part says what is heard (a solo still wins); a layer recorded after the parts were
 made plays in all of them. The parts are saved with the loop, and CLEAR ALL clears them. In STEP the
 same, a part a time round the pattern.

@@ -369,6 +369,20 @@ static APART void lv_key_up(int k)
         lv_toast(k, " EMPTY");
         return;
     }
+    if (songp.on && songp.n) {                   /* SONG: in or out of the part playing (0.5.0: the parts say what is
+                                                  * heard, so a mute did nothing, #79) */
+        int p = eng_song_part(), i;
+        uint16_t bit = (uint16_t)(1u << k);
+        if (!(songp.known & bit)) {              /* (a layer newer than the parts was in all of them) */
+            for (i = 0; i < NSONG; i++)
+                songp.mask[i] |= bit;
+            songp.known |= bit;
+        }
+        songp.mask[p] ^= bit;
+        toast("PART ", p + 1, 1, songp.mask[p] & bit ? ": LAYER IN" : ": LAYER OUT", -1);
+        mark_dirty();
+        return;
+    }
     l->rsv[1] ^= LAY_MUTE;
     lv_toast(k, l->rsv[1] & LAY_MUTE ? " MUTED" : " ON");
     mark_dirty();
@@ -507,7 +521,7 @@ static APART void draw_layview(void)
     int i;
     char b[4], b2[16];
     g_mode(G_PAINT);
-    g_rect(4.0f, 30.0f, 232.0f, 178.0f, 0.0f);
+    g_rect(4.0f, 30.0f, 232.0f, 168.0f, 0.0f);   /* (down to where a toast begins: it was cut, #79) */
     g_mode(G_MAX);
     if (songp.n) {                               /* SONG: "SONG 2/4" playing, "SONG 4 PARTS" off */
         char *d = put_s(b2, "SONG ");
@@ -1250,12 +1264,12 @@ static void draw_toast(void)
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
-    w = g_text_w(toast_s, 15.0f);
+    w = minf(g_text_w(toast_s, 15.0f), 216.0f);  /* (a longer one is drawn smaller, #79) */
     g_mode(G_PAINT);
     g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
-    g_text(120.0f, y, toast_s, 15.0f, 2.0f, 1.0f, 1);
+    fit_text(120.0f, y, toast_s, 15.0f, 216.0f, 1.0f);
     if (toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
             f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
@@ -1297,7 +1311,7 @@ static void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] && name_t >= 1.05f) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 1 && name_t >= 1.05f) {
         /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
          * new instrument's name has had its moment */
         if (ring_t >= RING_STAYS + 0.4f)
@@ -1340,6 +1354,35 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 {
     g_rect(x + 1.0f, y, sz - 2.0f, sz, a);
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
+}
+
+/* The battery (0.5.0, #113), as the platform reads it: three bars at the right of the GLOBAL page, or USB while a
+ * computer powers the FM-1. A word when the last bar goes. */
+static int batt = -1;
+SMALL void h1_battery(int bars)
+{
+    if (bars == 0 && batt > 0 && batt < 4)
+        toast("BATTERY LOW", 0, 0, 0, -1);
+    batt = bars;
+}
+
+static APART void draw_battery(void)
+{
+    const f32 x = 204.0f, y = 34.0f;
+    int i;
+    if (batt < 0)
+        return;
+    if (batt > 3) {
+        g_text(229.0f, y, "USB", 8.0f, 1.2f, 0.7f, 2);
+        return;
+    }
+    g_rect(x, y, 22.0f, 1.0f, 0.7f);
+    g_rect(x, y + 8.0f, 22.0f, 1.0f, 0.7f);
+    g_rect(x, y, 1.0f, 9.0f, 0.7f);
+    g_rect(x + 21.0f, y, 1.0f, 9.0f, 0.7f);
+    g_rect(x + 23.0f, y + 3.0f, 2.0f, 3.0f, 0.7f);
+    for (i = 0; i < batt; i++)
+        g_rect(x + 2.0f + (f32)i * 6.0f + (f32)(i > 0), y + 2.0f, 5.0f, 5.0f, 1.0f);
 }
 
 /* where a step's notch stands along the bottom */
@@ -1432,6 +1475,7 @@ static void draw_page(void)
     if (page == PG_GLO) {                        /* what holding this page's button does */
         put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
+        draw_battery();
     }
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
