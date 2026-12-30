@@ -630,8 +630,8 @@ static void layers_tidy(void)
             used[(lev[i].lay - 1) & (NLAYER - 1)] = 1;
     for (i = 0; i < NSTEP; i++)
         for (j = 0; j < NSNOTE; j++)
-            if (st.steps[i][j] && st.step_lay[i][j])
-                used[(st.step_lay[i][j] - 1) & (NLAYER - 1)] = 1;
+            if (st.steps[i][j] && SLAY(st.step_lay[i][j]))
+                used[(SLAY(st.step_lay[i][j]) - 1) & (NLAYER - 1)] = 1;
     for (i = 0; i < NLAYER; i++)
         if (!used[i] && !st.layer[i].open) {
             uint8_t *p = (uint8_t *)&st.layer[i];
@@ -1038,49 +1038,91 @@ static void loop_stop(void)
 }
 
 /* ---- step sequencer -------------------------------------------------------------------------
- * A row of steps, st.steps, up to four notes each. Stopped with WRITE on, a key (or a chord)
+ * A row of steps, st.steps, up to eight notes each. Stopped with WRITE on, a key (or a chord)
  * fills the step under the cursor and the cursor moves on when the hand lifts; running with
- * WRITE on, what is played lands on the nearest step. */
+ * WRITE on, what is played lands on the nearest step. While the key is down knob 1 is the length
+ * of what it put there, in steps (STEP_LENS): a note is held that many, less the breath at the end
+ * that a note of one step has always had. */
+const uint8_t STEP_LENS[NSLEN] = {1, 2, 3, 4, 6, 8, 12, 16};
+#define NSND 16                  /* notes the pattern holds down at once: a step's eight, and long ones from before */
 static volatile int step_playing, step_write, step_cursor, step_at;
-static f32 step_acc, step_off;
-static uint8_t step_snd[NSNOTE], step_sp[NSNOTE], step_sl[NSNOTE];   /* the notes the step holds, the part of each (0:
-                                                                         * through route) and its layer */
-static int step_nsnd, step_gesture;
+static volatile int step_hand;   /* writing, a key down: the step its notes went to, + 1 (0: none) */
+static f32 step_acc;
+static uint8_t step_snd[NSND], step_sp[NSND], step_sl[NSND];   /* the notes the pattern holds, the part of each (0:
+                                                                   * through route) and its layer */
+static f32 step_left[NSND];      /* and the ticks each is still held */
+static int step_nsnd, step_gesture, step_down, step_glen;
+
+static f32 step_len(int i);
+
+static void step_end(int k)                      /* one of the held notes is let go */
+{
+    if (step_sp[k]) {
+        voice_off_part(step_snd[k], step_sp[k], step_sl[k]);
+        mout(0, step_snd[k], 0);
+    } else
+        route(step_snd[k], 0, 0, 0);
+    step_nsnd--;
+    step_snd[k] = step_snd[step_nsnd];
+    step_sp[k] = step_sp[step_nsnd];
+    step_sl[k] = step_sl[step_nsnd];
+    step_left[k] = step_left[step_nsnd];
+}
 
 static void step_release(void)
 {
-    int i;
-    for (i = 0; i < step_nsnd; i++) {
-        if (step_sp[i]) {
-            voice_off_part(step_snd[i], step_sp[i], step_sl[i]);
-            mout(0, step_snd[i], 0);
-        } else
-            route(step_snd[i], 0, 0, 0);
-    }
-    step_nsnd = 0;
+    while (step_nsnd)
+        step_end(step_nsnd - 1);
 }
 
-static void step_fire(int i, f32 len)
+/* the ticks a note on step i is held when it is `steps` long: those steps as they are played (swing makes
+ * every other one longer), less the last 15% of the last */
+static f32 step_hold(int i, int steps)
 {
-    int j;
-    step_release();
+    int n = step_count(), k;
+    f32 t = 0.0f;
+    for (k = 0; k < steps - 1; k++)
+        t += step_len((i + k) % n);
+    return t + step_len((i + steps - 1) % n) * 0.85f;
+}
+
+/* Step i sounds. fixed > 0: only it, every note that many ticks (the cursor came to it, to hear what is there).
+ * Otherwise each note for its own length, over whatever longer notes of the steps before are still held; one
+ * of those that is the same note is let go first, and struck again. */
+static void step_fire(int i, f32 fixed)
+{
+    int j, k;
+    if (fixed > 0.0f)
+        step_release();
     for (j = 0; j < NSNOTE; j++)
         if (st.steps[i][j]) {
             int n = st.steps[i][j] - 1, part = 0, lay = 0, vel = st.step_vel[i][j] ? st.step_vel[i][j] : 127;
             if (layers()) {
                 part = part_ok(st.step_part[i][j]) ? st.step_part[i][j] : live_part();
-                lay = layer_of(st.step_lay[i][j], part);
+                lay = layer_of((int)SLAY(st.step_lay[i][j]), part);
                 if (lay_hush(lay))
                     continue;
+            }
+            for (k = step_nsnd - 1; k >= 0; k--)
+                if (step_snd[k] == n && step_sp[k] == part && step_sl[k] == lay)
+                    step_end(k);
+            if (step_nsnd == NSND) {             /* (no room: the one with the least left to go) */
+                int soon = 0;
+                for (k = 1; k < NSND; k++)
+                    if (step_left[k] < step_left[soon])
+                        soon = k;
+                step_end(soon);
+            }
+            if (part) {
                 voice_on_part(n, part, 1, lay, vel);
                 mout(1, n, vel);
             } else
                 route(n, 1, vel, 0);
             step_snd[step_nsnd] = (uint8_t)n;
             step_sl[step_nsnd] = (uint8_t)lay;
-            step_sp[step_nsnd++] = (uint8_t)part;
+            step_sp[step_nsnd] = (uint8_t)part;
+            step_left[step_nsnd++] = fixed > 0.0f ? fixed : step_hold(i, STEP_LENS[SLEN(st.step_lay[i][j])]);
         }
-    step_off = len;
 }
 
 /* everything the sequencer holds, however it started it */
@@ -1106,11 +1148,11 @@ static void step_stop(void)
 
 static void step_tick(f32 dticks)
 {
-    int n = step_count();
-    if (step_nsnd) {
-        step_off -= dticks;
-        if (step_off <= 0.0f)
-            step_release();
+    int n = step_count(), k;
+    for (k = step_nsnd - 1; k >= 0; k--) {
+        step_left[k] -= dticks;
+        if (step_left[k] <= 0.0f)
+            step_end(k);
     }
     if (step_cursor >= n)
         step_cursor = 0;
@@ -1126,7 +1168,7 @@ static void step_tick(f32 dticks)
             song_next();                         /* SONG: the next part, as the pattern comes round */
         }
         step_at = at;
-        step_fire(at, step_len(at) * 0.85f);
+        step_fire(at, 0.0f);
     }
     click_run((f32)(step_at * seq_grid_ticks()) + step_acc, click_mode() == CLICK_ON);
 }
@@ -1170,8 +1212,27 @@ static void step_put(int i, int note, int vel)
     st.steps[i][j] = (uint8_t)(note + 1);
     st.step_part[i][j] = (uint8_t)part;
     st.step_vel[i][j] = (uint8_t)iclamp(vel, 1, 127);
-    st.step_lay[i][j] = (uint8_t)(layers() ? layer_take() : 0);
+    st.step_lay[i][j] = (uint8_t)((layers() ? layer_take() : 0) | step_glen << 5);
 }
+
+/* a note's instrument: the one it was played on, or with none kept, the one in hand */
+static int tag_inst(int part) { return part_ok((uint32_t)part) ? PART_INST(part) : cur_i; }
+
+/* the notes of the step under the hand: those of the instrument in hand (with LAYERS; without, all of them) */
+static int step_mine(int i, int j)
+{
+    return st.steps[i][j] && (!layers() || tag_inst(st.step_part[i][j]) == cur_i);
+}
+
+static void step_set_len(int i, int len)
+{
+    int j;
+    for (j = 0; j < NSNOTE; j++)
+        if (step_mine(i, j))
+            st.step_lay[i][j] = (uint8_t)(SLAY(st.step_lay[i][j]) | (uint32_t)len << 5);
+}
+
+static void step_hand_off(void) { step_gesture = step_down = step_hand = step_glen = 0; }
 
 static void step_clear(int i)
 {
@@ -1180,8 +1241,6 @@ static void step_clear(int i)
         st.steps[i][j] = st.step_part[i][j] = st.step_vel[i][j] = st.step_lay[i][j] = 0;
 }
 
-/* a note's instrument: the one it was played on, or with none kept, the one in hand */
-static int tag_inst(int part) { return part_ok((uint32_t)part) ? PART_INST(part) : cur_i; }
 
 /* only the notes of one instrument out of a step: the others close up */
 static void step_clear_inst(int i, int inst)
@@ -1216,16 +1275,25 @@ static void step_record(int note, int on, int vel)
             int i = step_at;
             if (step_acc > step_len(i) * 0.5f)
                 i = i + 1 >= n ? 0 : i + 1;
+            if (step_down++ == 0)
+                step_glen = 0;
             step_put(i, note, vel);
-        }
+            step_hand = i + 1;
+        } else if (step_down > 0 && --step_down == 0)
+            step_hand = 0;
         return;
     }
     if (on) {
-        if (step_gesture++ == 0)
+        if (step_gesture++ == 0) {
             step_empty(step_cursor);
+            step_glen = 0;                       /* (a step long, until knob 1 says otherwise) */
+        }
         step_put(step_cursor, note, vel);
-    } else if (step_gesture > 0 && --step_gesture == 0)
+        step_hand = step_cursor + 1;
+    } else if (step_gesture > 0 && --step_gesture == 0) {
         step_cursor = step_cursor + 1 >= n ? 0 : step_cursor + 1;
+        step_hand = 0;
+    }
 }
 
 /* ---- live notes: the latch, then the recorder, then route -------------------------------- */
@@ -1342,7 +1410,7 @@ static void panic(int from_midi)
     unlatch();
     loop_release();
     step_release();
-    step_gesture = 0;
+    step_hand_off();
     nheld = 0;
     direct[0] = direct[1] = direct[2] = direct[3] = 0;
     sus_keep[0] = sus_keep[1] = sus_keep[2] = sus_keep[3] = 0;
@@ -1369,7 +1437,7 @@ static APART void clear_layer(int lay)
     nlev = k;
     for (i = 0; i < NSTEP; i++) {
         for (j = k = 0; j < NSNOTE; j++)
-            if (st.steps[i][j] && st.step_lay[i][j] != lay) {
+            if (st.steps[i][j] && (int)SLAY(st.step_lay[i][j]) != lay) {
                 st.steps[i][k] = st.steps[i][j];
                 st.step_part[i][k] = st.step_part[i][j];
                 st.step_vel[i][k] = st.step_vel[i][j];
@@ -1430,13 +1498,13 @@ static void handle(uint32_t e)
         loop_stop();
         step_stop();
         step_write = 0;
-        step_gesture = 0;
+        step_hand_off();
         layers_close();
         break;
     case EV_STEP_MOVE: {
         int n = step_count(), c = ((step_cursor + a - 128) % n + n) % n;
         step_cursor = c;
-        step_gesture = 0;
+        step_hand_off();
         if (!step_playing)
             step_fire(c, 30.0f);                 /* hear what is there */
         break;
@@ -1450,10 +1518,16 @@ static void handle(uint32_t e)
             step_cursor = step_cursor + 1 >= n ? 0 : step_cursor + 1;
         }
         break;
+    case EV_STEP_LEN:
+        if (step_write && step_hand) {
+            step_glen = a & (NSLEN - 1);         /* (and of the notes the hand still adds to it) */
+            step_set_len(imin(step_hand, step_count()) - 1, step_glen);
+        }
+        break;
     case EV_REC:
         if (st.seq[0] == SEQ_STEP) {
             step_write = !step_write;
-            step_gesture = 0;
+            step_hand_off();
             if (!step_write)
                 layers_close();
             break;
@@ -1477,6 +1551,7 @@ static void handle(uint32_t e)
         break;
     case EV_PLAY:
         if (st.seq[0] == SEQ_STEP) {
+            step_hand_off();
             if (step_playing)
                 step_stop();
             else {
@@ -1486,7 +1561,8 @@ static void handle(uint32_t e)
                 song_cur = 0;
                 click_at = -1;
                 arp_acc = 1e9f;
-                step_fire(0, step_len(0) * 0.85f);
+                step_release();
+                step_fire(0, 0.0f);
             }
             break;
         }
@@ -1566,6 +1642,14 @@ void eng_seq_info(SeqInfo *si)
     si->nsteps = step_count();
     si->cursor = imin(step_cursor, si->nsteps - 1);
     si->at = imin(step_at, si->nsteps - 1);
+    {
+        int h = imin(step_hand, si->nsteps) - 1, j;
+        si->held = step_write && h >= 0;
+        si->len = step_glen;
+        for (j = NSNOTE - 1; j >= 0 && si->held; j--)
+            if (step_mine(h, j))
+                si->len = (int)SLEN(st.step_lay[h][j]);
+    }
 }
 
 /* The sequencer on the keys, as the stock firmware shows it: the sixteen white keys are the pattern from
@@ -2382,8 +2466,9 @@ SMALL void eng_init(uint32_t sample_rate)
     phys_down = nheld = arp_ncur = 0;
     arp_acc = 1e9f;
     step_playing = step_write = step_cursor = step_at = 0;
-    step_nsnd = step_gesture = 0;
-    step_acc = step_off = 0.0f;
+    step_nsnd = 0;
+    step_hand_off();
+    step_acc = 0.0f;
     free_on = 0;
     click_at = -1;
     ev_r = ev_w;                                 /* (and whatever the panel had asked for is not done) */
@@ -2565,8 +2650,8 @@ int eng_layer_count(void)
     if (st.seq[0] == SEQ_STEP) {
         for (i = 0; i < NSTEP; i++)
             for (j = 0; j < NSNOTE; j++)
-                if (st.steps[i][j] && st.step_lay[i][j] && st.step_lay[i][j] <= NLAYER)
-                    used[st.step_lay[i][j] - 1] = 1;
+                if (st.steps[i][j] && SLAY(st.step_lay[i][j]) && SLAY(st.step_lay[i][j]) <= NLAYER)
+                    used[SLAY(st.step_lay[i][j]) - 1] = 1;
     } else
         for (i = 0; i < ne && i < NLEV; i++)
             if (lev[i].lay && lev[i].lay <= NLAYER)

@@ -140,7 +140,7 @@ SMALL static void song_tidy(void)
         for (j = 0; j < NSNOTE; j++) {
             if (st.steps[i][j] > 128) st.steps[i][j] = 0;
             if (st.step_vel[i][j] > 127) st.step_vel[i][j] = 127;
-            if (st.step_lay[i][j] > NLAYER) st.step_lay[i][j] = 0;
+            if (SLAY(st.step_lay[i][j]) > NLAYER) st.step_lay[i][j] &= 0xE0u;   /* (no such layer; its length stays) */
             if (!part_ok(st.step_part[i][j])) st.step_part[i][j] = 0;
         }
     for (i = 0; i < NLAYER; i++) {

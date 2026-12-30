@@ -91,7 +91,7 @@ ASAN_OPTIONS=detect_leaks=0 build/h1v040
     core/*.c tests/songmode.c -o build/h1songmode -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1songmode
 # 0.5.0: each a file of its own, what it checks at its top
-for t in scale pagedots midi_pc keydim acid; do
+for t in scale pagedots midi_pc keydim acid steplen; do
     "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
         core/*.c "tests/$t.c" -o "build/h1$t" -lm
     ASAN_OPTIONS=detect_leaks=0 "build/h1$t"
