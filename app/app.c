@@ -115,9 +115,10 @@ static void midi_in(void)
 
 #ifndef PLAT_HOST
 #include "trs.h"
+static volatile uint8_t in_render;                          /* this tick interrupts app_render (one way only) */
 void app_tick(void)
 {
-    if (!fm1b_dbg.in_audio)                                 /* (as the poll: not inside the render) */
+    if (!in_render)                                         /* (as fm1-base's own poll of the jack) */
         trs_tick();
 }
 #else
@@ -549,6 +550,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t t0 = plat_ticks24(), us;
     (void)master_q12;                                       /* (always full: h1_gain comes after) */
+#ifndef PLAT_HOST
+    in_render = 1;
+#endif
     h1_render(lr, n);                                       /* 24-bit, already limited */
     us = US(plat_ticks24() - t0);
     pf_audio += us;
@@ -558,6 +562,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     pf_block_us = n * 1000000u / 44100u;
 #ifndef PLAT_HOST                                           /* (a computer's clock would make the tests' sound its own) */
     h1_load((int)(us * 100u / pf_block_us));                /* the CPU guard: fewer voices before a block runs late */
+    in_render = 0;
 #endif
 }
 
