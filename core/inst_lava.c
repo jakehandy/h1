@@ -65,7 +65,7 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
     gdyn *= clampf(exp2fx((36.0f - pitch) * (1.0f / 36.0f)), 0.45f, 1.0f);
 
     switch (algo) {
-    case 1: q = 5.5f; oct = 3.6f * exp2fx(-v->age * 9.0f); gdyn *= 0.6f; break;          /* ACID */
+    case 1: q = 5.5f; oct = (3.6f + 4.0f * V.lean) * exp2fx(-v->age * (3.0f + 18.0f * V.lean)) - 4.0f * V.lean; gdyn *= 0.6f; bias = 0.0f; break;   /* ACID: LEAN the squelch's decay and its floor, not a fade (#92) */
     case 3: q = 2.2f; oct += 0.9f * tsin(v->age * 2.7f + v->r1); break;                  /* GROWL */
     case 4: q = 1.4f; break;                                                             /* REED */
     case 8: q = 1.1f; oct = 0.8f + 1.6f * exp2fx(-v->age * 3.0f) + (pitch - 36.0f) * (1.0f / 30.0f);   /* HOOVER */
