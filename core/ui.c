@@ -1717,6 +1717,22 @@ uint32_t h1_key_leds(void)
     return eng_sounding_lo();
 }
 
+/* #91: the keys that glow dimly rather than staying dark, as the unlit buttons do. In the layer view:
+ * the layers there that have content but are not heard (muted, or left out of the part playing); the
+ * layers with nothing stay dark. Elsewhere: every key not lit. */
+uint32_t h1_key_dim(void)
+{
+    uint32_t m = 0, i;
+    if (layview_on()) {
+        uint32_t heard = lay_heard();
+        for (i = 0; i < NLAYER; i++)
+            if (st.layer[i].part && !(heard >> i & 1u))
+                m |= 1u << WHITE_KEY[i];
+        return m;
+    }
+    return ~h1_key_leds() & ((1u << H1_NKEYS) - 1u);
+}
+
 uint32_t h1_button_leds(void)
 {
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};

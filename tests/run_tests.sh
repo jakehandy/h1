@@ -19,6 +19,10 @@ rm -f "$out/export.syx"
 python3 tools/h1_loop_mid.py "$out/export.syx" "$out/export.mid" > "$out/export.txt"
 cat "$out/export.txt"
 grep -q "h1 loop: 51 notes, 3 tracks" "$out/export.txt"
+# the unlit keys glow ('+') beside the lit one ('#'), through the app (#91)
+"$out/h1_host" tests/keydim.txt "$out" > "$out/keydim.txt"
+grep -Eq "leds: buttons \| white \+{16} black \+{11}" "$out/keydim.txt"
+grep -Eq "leds: buttons \| white \+\+#\+{13} black \+{11}" "$out/keydim.txt"
 # stems (USB audio's channels 3..10): three layers and the instrument in hand, each on its own pair, adding up to the master
 "$out/h1_host" tests/stems.txt "$out"
 python3 tools/h1_stems.py "$out/stems.wav" --check
@@ -87,7 +91,7 @@ ASAN_OPTIONS=detect_leaks=0 build/h1v040
     core/*.c tests/songmode.c -o build/h1songmode -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1songmode
 # 0.5.0: each a file of its own, what it checks at its top
-for t in scale pagedots midi_pc; do
+for t in scale pagedots midi_pc keydim; do
     "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
         core/*.c "tests/$t.c" -o "build/h1$t" -lm
     ASAN_OPTIONS=detect_leaks=0 "build/h1$t"
