@@ -35,10 +35,12 @@ buffer) that the picture reads.
 
 The FM-1's chip has a second core, and fm1-base can hand it one job at a time from the audio
 interrupt (`base/docs/SECOND-CORE.md`). `h1_two_cores(run, wait)` tells the core a port has one.
-The engine then renders a part's voices half on each: a voice's control block (`voice_block`: its
-envelope, its glide, the instrument's `render`) touches the voice and its own buffer in `vt` and
-nothing else, so the second core takes every other voice while the first does the rest, and the
-first mixes them afterwards in voice order. The sound is the same to the bit as on one core.
+Each control block is shared out in passes (`eng_both`): the voices, then each instrument's mix and
+`post`, then SPACE, a side each. `share` hands out the voices, the dearest first (`COST`, from host
+timings), each to the core with less to do. The voices of an instrument sounding one part can go to
+either core; an instrument with several parts (layers on different settings) holds one part's numbers at
+a time and stays whole. The first core advances the shared random LFOs before dispatch and sums the
+private stereo buffers in instrument order at the end, so the sound is the one-core mix to the bit.
 `tests/cores.c` plays everything on one core and on two (a real thread) and compares.
 
 What that asks of an instrument: `render` may write the voice it is given and its output, and read
@@ -272,7 +274,7 @@ What h1 puts in the pool, about 321 KB:
 | Buffer | KB |
 |---|---|
 | Framebuffer and the copy of what the panel shows | 115 |
-| String delay lines (8 voices, 2 each) | 66 |
+| String delay lines (8 strings, 2 each) | 66 |
 | Echo | 64 |
 | Reverb | 48 |
 | Two RGB565 bands for the panel | 19 |
@@ -280,11 +282,18 @@ What h1 puts in the pool, about 321 KB:
 
 These are link-time numbers. Stack depth has not been measured on hardware. Frame and audio time
 can be: send MIDI CC 119 to the FM-1 while a screen reader is listening (`base/tools/fm1_remote.py
-listen`) and it says `PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n.
-STACK main interrupt`: the times in milliseconds a frame, the audio as a percentage of each block, the
+listen`) and it says `PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. CAP n. KB n RECTS n.
+STACK main interrupt`: the times in milliseconds a frame, the audio as a percentage of each block, the current voice limit, the
 kilobytes and rectangles sent to the panel a frame, all since it was last asked, and the bytes of each
-stack never used since the start. A build with the second core (the default) adds `CORES 2 n` or `CORES 1 why`. If RAM gets tight again, the first things to shrink are the string lines and the reverb
-(16-bit samples halve both).
+stack never used since the start. A build with the second core (the default) adds `CORES 2 n` or `CORES 1 why`. If RAM gets tight again, the first thing to shrink is the
+reverb. Not the string lines to 16 bits: a string feeds itself, and rounding would hold a long note at a faint
+buzz instead of letting it die.
+
+There are twelve voices (`NVOICE`) and eight of them can be strings (`KS_LINES`; TWANG and BARD). A new note with
+none free takes over the quietest one let go, and with none let go the oldest held. A voice that has been
+silent for 50 ms ends if it cannot come back: any that was let go, and a drum or a TWANG string while held.
+The CPU guard (`eng_load`) lowers how many may sound when the audio runs over its time. The device renders a block
+ahead (`audio_ahead`, 5.8 ms more latency), so one late block is made up by the next; two in a row cost a voice.
 
 ## What the FM-1 does not forgive
 

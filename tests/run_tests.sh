@@ -107,3 +107,7 @@ ASAN_OPTIONS=detect_leaks=0 build/h1trs
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/gfx.c tests/lines.c -o build/h1lines -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1lines
+# who is taken over (the quietest), the string lines shared out, drums that end by themselves, the guard's peaks
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    $(ls core/*.c | grep -v core/synth.c) tests/voices.c -o build/h1voices -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1voices

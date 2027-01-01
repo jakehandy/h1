@@ -5,7 +5,8 @@
 #include "mathx.h"
 #include "gfx.h"
 
-#define NVOICE 8
+#define NVOICE 12                /* at most 16: the engine keeps them as bits of 16 */
+#define KS_LINES 8                  /* voices that can be a string at once (TWANG, BARD): a power of two */
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
 /* A step note's length: how many steps it is held, one of eight (STEP_LENS). It is kept in the three bits
@@ -48,6 +49,9 @@ typedef struct Voice {
     uint8_t lay;                 /* the recorded layer it sounds as (1..NLAYER, with its own settings), 0 = none */
     uint8_t vel;                 /* the note's velocity, 1..127 (the panel's keys: 127) */
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */
+    uint8_t line;                /* the string lines it has: 1..KS_LINES, 0 = none */
+    uint8_t quiet;               /* control blocks in a row it has made nothing to hear */
+    f32 loud;                    /* how loud it is in the mix, falling slowly: the quietest is taken over first */
     uint32_t serial;             /* counts note-ons: the picture sees a new note when it changes */
     uint32_t stamp;              /* allocation order */
     f32 pitch;                   /* MIDI note, gliding, before bends */
@@ -64,7 +68,6 @@ typedef struct Voice {
     f32 vamp, vk, vlp[2];        /* velocity: the gain, the low-pass's coefficient (1: open) and its two poles */
     f32 last, tail;              /* the last sample it put in the mix (gain in, before the pan), and what is
                                   * left of a jump when it was taken over, dying away */
-    f32 lv;                      /* how loud it has been in the last tenth of a second */
 } Voice;
 
 /* ---- saved parameters ----------------------------------------------------------------- */
@@ -374,9 +377,11 @@ void eng_load(int pct);
 int eng_vcap(void);
 extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in semitones, the mod wheel 0..1 */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
+void eng_both(void (*fn)(uint32_t));             /* inside the render: fn(0) and fn(1), on two cores where there are two */
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];
-extern f32 ks_line[NVOICE][2][KS_LEN];
+extern f32 ks_line[KS_LINES][2][KS_LEN];
+#define KS_LINE(v) (ks_line[((v)->line - 1u) & (KS_LINES - 1u)])   /* a string voice's two (voice_on_part gave it them) */
 extern uint32_t eng_rng;
 
 /* scale helper shared by UI and engine */

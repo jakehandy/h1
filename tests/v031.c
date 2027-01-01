@@ -364,10 +364,32 @@ int main(void)
     h1_key(0, 0);
 
     /* ---- the CPU guard ---- */
+    for (i = 0; i < 8; i++)
+        h1_load(96);
+    for (i = 0; i < 96; i++)
+        h1_load(40);
+    CHECK(h1_voice_limit() == NVOICE - 1, "a short rest in the loop keeps headroom for the next beat");
+    for (i = 0; i < 240; i++)
+        h1_load(40);
+    CHECK(h1_voice_limit() == NVOICE, "a sustained quiet passage restores the voice");
     hold(H1_BTN_REC, 3200);
     tap(H1_BTN_REC);                             /* (everything cleared) */
     go(300);
     inst(HAUNT);
+    h1_load(124);
+    h1_load(70);
+    for (i = 0; i < 7; i++)
+        h1_load(96);
+    CHECK(eng_vcap() == NVOICE, "an isolated overrun does not cut polyphony");
+    h1_load(96);
+    CHECK(eng_vcap() == NVOICE - 1, "eight consecutive near-limit blocks reduce polyphony promptly");
+    h1_load(108);
+    for (i = 0; i < 80; i++)
+        h1_load(68);
+    CHECK(eng_vcap() == NVOICE - 1, "one brief peak leaves the cap alone");
+    h1_load(111);
+    h1_load(99);
+    CHECK(eng_vcap() == NVOICE - 2, "two blocks late in a row count even when the average looks safe");
     for (i = 0; i < 400; i++)
         h1_load(150);
     CHECK(eng_vcap() == 3, "over its time for long enough: three voices");
@@ -378,7 +400,7 @@ int main(void)
     CHECK(sounding() <= 3 + 1, "eight keys down: no more than that sound");
     for (i = 0; i < 8; i++)
         h1_key(i, 0);
-    for (i = 0; i < 400; i++)
+    for (i = 0; i < 600; i++)
         h1_load(30);
     CHECK(eng_vcap() == NVOICE, "back under: all of them");
     go(300);
@@ -386,6 +408,10 @@ int main(void)
         h1_key(i, 1);
     go(300);
     CHECK(gated() == 8, "eight keys, eight voices");
+    for (i = 0; i < 8 * (NVOICE - 7); i++)       /* (a voice every eight blocks: down to seven) */
+        h1_load(96);
+    go(60);
+    CHECK(gated() == 7 && sounding() == 7, "a held chord eases down to the new cap without another note");
     for (i = 0; i < 8; i++)
         h1_key(i, 0);
 

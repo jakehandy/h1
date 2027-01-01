@@ -145,11 +145,42 @@ static void sub_off(f32 *b, f32 *s)              /* nothing below hearing (18 Hz
     *s = absf(y) < 1.0e-12f ? 0.0f : y;
 }
 
+/* SPACE's two sides share nothing but what goes in, so each core takes one (eng_both) */
+static f32 sp_room[CTRL], sp_out[2][CTRL];
+static void space_side(uint32_t c)
+{
+    f32 *out = sp_out[c];
+    int n, i;
+    for (n = 0; n < CTRL; n++) {
+        f32 acc = 0.0f;
+        for (i = 0; i < NCOMB; i++) {
+            f32 *b = comb_b[c][i];
+            uint16_t k = comb_i[c][i];
+            f32 y = b[k];
+            comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
+            b[k] = bus_s[n] * 0.03f + 1e-18f + comb_f[c][i] * sp_room[n];
+            if (++k >= comb_n[c][i]) k = 0;
+            comb_i[c][i] = k;
+            acc += y;
+        }
+        for (i = 0; i < NAP; i++) {
+            f32 *b = ap_b[c][i];
+            uint16_t k = ap_i[c][i];
+            f32 y = b[k];
+            b[k] = acc + y * 0.5f;
+            acc = y - acc;
+            if (++k >= ap_n[c][i]) k = 0;
+            ap_i[c][i] = k;
+        }
+        out[n] = acc;
+    }
+}
+
 void fx_block(f32 *l, f32 *r, const InstParams *hand, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
     f32 x, fb, tgt, room, xe = -1.0f, xs = -1.0f, we = 0.0f, ew = 0.0f, pk = 0.0f;
-    int n, c, i;
+    int n, i;
 
     for (i = 0; i < NINST; i++) {
         f32 lv = fxi[i].lv;
@@ -212,35 +243,14 @@ void fx_block(f32 *l, f32 *r, const InstParams *hand, f32 bpm)
         room = 0.74f + 0.235f * x;
         pk = 0.0f;
         for (n = 0; n < CTRL; n++) {
-            f32 in, o[2];
             room_s += (room - room_s) * 0.002f;
-            in = bus_s[n] * 0.03f + 1e-18f;
-            for (c = 0; c < 2; c++) {
-                f32 acc = 0.0f;
-                for (i = 0; i < NCOMB; i++) {
-                    f32 *b = comb_b[c][i];
-                    uint16_t k = comb_i[c][i];
-                    f32 y = b[k];
-                    comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
-                    b[k] = in + comb_f[c][i] * room_s;
-                    if (++k >= comb_n[c][i]) k = 0;
-                    comb_i[c][i] = k;
-                    acc += y;
-                }
-                for (i = 0; i < NAP; i++) {
-                    f32 *b = ap_b[c][i];
-                    uint16_t k = ap_i[c][i];
-                    f32 y = b[k];
-                    b[k] = acc + y * 0.5f;
-                    acc = y - acc;
-                    if (++k >= ap_n[c][i]) k = 0;
-                    ap_i[c][i] = k;
-                }
-                o[c] = acc;
-            }
-            pk = maxf(pk, absf(o[0]) + absf(o[1]));
-            l[n] += o[0] * 2.2f;
-            r[n] += o[1] * 2.2f;
+            sp_room[n] = room_s;
+        }
+        eng_both(space_side);
+        for (n = 0; n < CTRL; n++) {
+            pk = maxf(pk, absf(sp_out[0][n]) + absf(sp_out[1][n]));
+            l[n] += sp_out[0][n] * 2.2f;
+            r[n] += sp_out[1][n] * 2.2f;
         }
         if (pk > 2.0e-6f)
             space_n = 64;

@@ -11,12 +11,11 @@ static inline f32 tsin(f32 t)
 {
     f32 x;
     int32_t i;
-    t -= (f32)ifloor(t);
-    x = t * (f32)SIN_N;
+    x = t * (f32)SIN_N;                          /* (below 0 it leans on the step after: within 1.3e-5, and no floor to pay for) */
     i = (int32_t)x;
     x -= (f32)i;
-    i &= SIN_N - 1;                              /* (a t just under a whole number rounds up to SIN_N; and whatever
-                                                  * a number that is not one turns into, it stays in the table) */
+    i &= SIN_N - 1;                              /* (any whole turns come off here; and whatever a number that is
+                                                  * not one turns into, it stays in the table) */
     return sin_tab[i] + (sin_tab[i + 1] - sin_tab[i]) * x;
 }
 

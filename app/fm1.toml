@@ -13,11 +13,16 @@ ram_layout = "packed"
 # app/hw/panel.h asks the panel's SPI whether a transfer is done (the BSP can only wait for it): the one
 # place h1 reads a register, kept apart so the build's register check holds for the rest of the app
 vendored = ["hw/"]
-# The second core takes every other voice (app.c). Some FM-1s misread memory on the second core; with the
+# The second core shares instruments or chord voices (app.c). Some FM-1s misread memory on the second core; with the
 # fallback, one that does goes on with one core until it is switched off, instead of restarting.
 # FM1B_CPU2=0 ./build.sh makes the build without the second core (CI keeps both).
 cpu2 = true
 cpu2_fallback = true
+# each block rendered one ahead: a render that runs over (a chord's start) is made up by the next and not heard. 5.8 ms
+# more latency and 2 KB. The CPU guard (core/synth.c eng_load) counts on it
+audio_ahead = true
+# the main loop has used about 2.4 KB of its stack on an FM-1 (PERF's STACK): 16 KB instead of 24, for the voices
+main_stack = 16384
 ble = false
 # OCT- and OCT+ held: the USB port as a host for a USB-MIDI keyboard or synth (powered hub or adapter: the FM-1 gives
 # the port no power). Boot is always a device, so a computer can always reach it after a restart.

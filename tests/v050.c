@@ -82,19 +82,20 @@ int main(void)
     inst(BONK);
     st.seq[6] = 1;
     inst(TIDE);
-    h1_key(0, 1);                                /* a pad, then seven notes of a drum, all held */
+    h1_key(0, 1);                                /* a pad, then enough notes to fill the voices, all held */
     go(1500);
     CHECK(held(53), "the pad sounds");
-    for (i = 0; i < 7; i++) {                    /* (as a loop leaves its drums: their keys still down) */
+    for (i = 0; i < NVOICE - 1; i++) {           /* (as a loop leaves its drums: their keys still down) */
         h1_key(2 + i, 1);
         go(60);
     }
+    CHECK(eng_voices() == NVOICE && NVOICE >= 12, "at least twelve voices sound together");
     for (i = 0; i < NVOICE; i++)
         if (voices[i].note != 53)
-            voices[i].lv = 0.0f, voices[i].vamp = 0.0f, voices[i].age = 9.0f;   /* long over */
-    h1_key(12, 1);
+            voices[i].loud = 0.0f, voices[i].vamp = 0.0f, voices[i].age = 9.0f;   /* long over */
+    h1_key(NVOICE + 1, 1);
     go(5);
-    CHECK(held(53) && held(65), "a ninth note takes a silent voice, not the pad's");
+    CHECK(held(53) && held(54 + NVOICE), "another note takes a silent voice, not the pad's");
     printf("v050: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

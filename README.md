@@ -267,10 +267,11 @@ the same way: each run of step-write is a layer.
 
 Each layer keeps its own instrument, algorithm, four knobs, ENV and LFO, as they stood when its
 take ended. Record a bass on COZY, turn COZY into a pad and record over it: the bass stays a bass.
-Up to sixteen layers. The effects are one chain that follows the instrument in hand, and the
-instrument's volume is shared by its layers (hold EDIT and turn MASTER or SELECT to sit one
-instrument under another). The eight voices are shared by all the layers, and a step holds eight
-notes in all. With the ARP on, the loop records the notes the arpeggiator played.
+Up to sixteen layers. Each instrument's layers share its ECHO, SPACE, TONE and volume (hold EDIT
+and turn MASTER or SELECT to sit one instrument under another). Echo TIME is shared by all instruments.
+The layers share twelve voices, fewer when the FM-1 is short of time. TWANG and BARD can use up to
+eight of those voices between them. A step holds eight notes in all.
+With the ARP on, the loop records the notes the arpeggiator played.
 A loop is 1 to 128 bars (BARS on the SEQ page) and holds 1,024 notes across all its layers; a note
 that doesn't fit says `LOOP FULL` on the screen instead of going missing. With LAYERS on and a loop
 recorded, BARS is the next take's length. Longer than the loop: the loop repeats itself out to it
@@ -316,7 +317,7 @@ tests/   the device app in fm1-base's host simulator, LAYERS, the knobs and two 
 - `sh tests/run_tests.sh` builds the device app for the host and runs `tests/basic.txt`, then
   runs `tests/layers.c`, `tests/knobs.c`, `tests/cores.c` and `tests/lines.c` on the core alone. It needs only a C
   compiler and Pillow.
-- The chip's second core renders half the voices. `FM1B_CPU2=0 ./build.sh` builds the firmware
+- The chip's second core shares the work of rendering instruments and chords. `FM1B_CPU2=0 ./build.sh` builds the firmware
   without it: see "Two cores" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - `sh tests/run_fuzz.sh` is the crash hunt: the core under the compiler's address and
   undefined-behaviour checkers, fed any saved state and any panel input.
