@@ -999,10 +999,16 @@ static void loop_record(int note, int on, int vel)
         rec_wrap[note >> 5] |= bit;
     }
     rec_at[note] = (uint16_t)t;
-    /* the same key played again, its new note snapped back into the one before: that one ends where this begins */
+    /* the same key played again, its new note snapped back into the one before: that one ends where this begins
+     * (not one that began after it, as all but the first do when this one snapped over the loop's end to its start) */
     for (i = nlev - 1; i >= 0 && (int)lev[i].tick > t; i--)
         if (lev[i].on == 0x80 && lev[i].note == note && lev[i].lay == rec_lay[note] && lev[i].part == rec_part[note]) {
             int j;
+            for (j = i - 1; j >= 0 && !((lev[j].on & 1) && lev[j].note == note && lev[j].lay == rec_lay[note]
+                                        && lev[j].part == rec_part[note]); j--)
+                ;
+            if (j >= 0 && (int)lev[j].tick > t)
+                continue;
             nlev--;
             for (j = i; j < nlev; j++)
                 lev[j] = lev[j + 1];

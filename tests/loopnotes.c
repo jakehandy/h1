@@ -168,6 +168,72 @@ int main(void)
             CHECK(gated(-1) == 0, "and stops on the next");
         }
 
+    /* a key struck twice just before the loop's end, the second snapped round to its start: the first still ends */
+    for (layers = 0; layers < 2; layers++) {
+        start(layers, 1);
+        h1_key(0, 1);
+        go(60);
+        h1_key(0, 0);
+        while (pos() * 768.0 < 735.0) go1();
+        h1_key(5, 1);
+        go(30);
+        h1_key(5, 0);
+        while (pos() * 768.0 < 758.0) go1();
+        h1_key(5, 1);
+        go(30);
+        h1_key(5, 0);
+        go(1000);
+        CHECK(gated(-1) == 0, "nothing hangs on");
+        read_loop();
+        for (k = i = 0; k < nev; k++)
+            if (ev[k].on && ev[k].note == 58) {
+                CHECK(length(k) >= 1 && length(k) < 14, "each strike is as short as it was");
+                CHECK(ev[k].tick == (i ? 744 : 0), "one at the start, one on the last 1/16");
+                i++;
+            }
+        CHECK(i == 2, "both are there");
+    }
+
+    /* three keys struck over and over, right through the loop's end, in a take (and, every other time, one over it) */
+    for (layers = 0; layers < 2; layers++)
+        for (snap = 0; snap < 3; snap++)
+            for (seed = 0; seed < 8; seed++) {
+                int left[3] = {0, 0, 0}, b, longest = 0, noend = 0;
+                start(layers, snap);
+                srand((unsigned)(seed * 11 + snap));
+                for (b = 0; b < 1000; b++) {
+                    if (b == 420 && (seed & 1))
+                        h1_button(H1_BTN_REC, 1);
+                    if (b == 428 && (seed & 1))
+                        h1_button(H1_BTN_REC, 0);
+                    for (i = 0; i < 3; i++) {
+                        if (left[i] && !--left[i])
+                            h1_key(i, 0);
+                        else if (!left[i] && (b == 0 || rand() % 6 == 0)) {
+                            h1_key(i, 1);
+                            left[i] = 1 + rand() % 9;
+                        }
+                    }
+                    go1();
+                }
+                for (i = 0; i < 3; i++)
+                    h1_key(i, 0);
+                if (seed & 1)
+                    tap(H1_BTN_REC);
+                go(300);
+                read_loop();
+                for (k = 0; k < nev; k++)
+                    if (ev[k].on) {
+                        int l = length(k);
+                        if (l < 0) noend++;
+                        if (l > longest) longest = l;
+                    }
+                if (noend || longest > (int)(9 * BLK_TICKS) + 26)
+                    printf("  layers %d snap %d seed %d: %d without an end, the longest %d\n", layers, snap, seed, noend, longest);
+                CHECK(nev > 80, "the takes are there");
+                CHECK(!noend && longest <= (int)(9 * BLK_TICKS) + 26, "no strike is left without its end");
+            }
+
     /* a key still down when REC closes the take: its note ends there */
     for (layers = 0; layers < 2; layers++) {
         start(layers, 1);

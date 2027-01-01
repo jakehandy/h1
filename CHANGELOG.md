@@ -27,6 +27,8 @@ and USB audio no longer follows MASTER.
 **Sound**
 - The guard against crackles works (#64, #79). When the sound takes more than the FM-1 can make in time, h1 is
   meant to play fewer voices until it fits. It has been in there since 0.3.1 and was never switched on.
+  It goes by the average, so a very heavy moment (many layers under eight-note LAVA chords) can still crackle,
+  less than it did.
 - With all eight voices held, one that has long gone quiet, such as a drum, gives its place up first.
 - LAVA's ACID: LEAN closes the squelch instead of fading the sound out (#92). By aresstokrat.
 
@@ -35,6 +37,7 @@ and USB audio no longer follows MASTER.
   has come in, and every message after it then waited for the next one. The fix is Julius Vitkauskas's, from fm1-base.
 - USB audio is always at full level: MASTER and MAX VOL turn the speaker and the headphones only (#83, #93). So
   MASTER can be all the way down while a computer records.
+  It is louder than before for that reason: turn the computer's input down first.
 - Program Change picks the instrument and CC 24 the algorithm, and both are sent when you change them (#59). By
   aresstokrat.
 
