@@ -79,6 +79,7 @@ void h1_while_drawing(void (*fn)(void));
 
 /* lights */
 uint32_t h1_key_leds(void);                      /* bit k = key k */
+uint32_t h1_key_dim(void);                       /* and the keys that glow dimly rather than stay dark (#91) */
 uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
 
 /* saved state: one blob. dirty() says it changed and may be written (then call saved()). */
@@ -138,6 +139,7 @@ void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b);
 uint32_t h1_voices_active(void);
 int h1_state_asked(void);                         /* SAVE was pressed: save at once, silent or not */
 int h1_silent(void);                             /* no voice, and the output silent for half a second: flash may stall the sound */
+void h1_battery(int bars);                       /* the port, now and then: 0 (empty) .. 3 (full), 4 a computer powers it, -1 not known */
 void h1_load(int pct);                           /* the port: the share of the block's time the last render took, for the CPU guard */
 int h1_screen(void);
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */

@@ -493,5 +493,5 @@ const InstDef inst_tide = {
     {"MOON", "SUN", "ECLIPSE", "AURORA", "STORM", "FOG", "COMET", "ABYSS"},
     {{55, 25, 35, 30}, 0, {55, 60, 80, 62}, {0, 55, 0, 0}, {20, 4, 45, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    tide_block, tide_note, tide_render, 0, tide_draw,
+    tide_block, tide_note, tide_render, 0, tide_draw, 0,
 };

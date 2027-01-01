@@ -650,5 +650,5 @@ const InstDef inst_haunt = {
     {"SEANCE", "CRYPT", "WRAITH", "STATIC", "CHOIR", "BELLS", "DEEP", "VOID"},
     {{35, 30, 20, 30}, 0, {64, 60, 85, 80}, {5, 12, 22, 2}, {34, 6, 78, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    haunt_block, haunt_note, haunt_render, 0, haunt_draw,
+    haunt_block, haunt_note, haunt_render, 0, haunt_draw, 0,
 };

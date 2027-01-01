@@ -19,6 +19,14 @@ static void inst_default(int i)
     st.ink[i][2] = insts[i]->ink[2];
 }
 
+/* One echo, so one TIME: every instrument's FX holds the same (and a 0.4.0 finds it there). */
+void echo_time(int v)
+{
+    int i;
+    for (i = 0; i < NINST; i++)
+        st.ip[i].fx[1] = (uint8_t)v;
+}
+
 static void defaults(void)
 {
     int i;
@@ -37,6 +45,7 @@ static void defaults(void)
     st.ninst = NINST;
     for (i = 0; i < NINST; i++)
         inst_default(i);
+    echo_time(insts[0]->def.fx[1]);
 }
 
 uint8_t opt[NOPT];
@@ -140,7 +149,7 @@ SMALL static void song_tidy(void)
         for (j = 0; j < NSNOTE; j++) {
             if (st.steps[i][j] > 128) st.steps[i][j] = 0;
             if (st.step_vel[i][j] > 127) st.step_vel[i][j] = 127;
-            if (st.step_lay[i][j] > NLAYER) st.step_lay[i][j] = 0;
+            if (SLAY(st.step_lay[i][j]) > NLAYER) st.step_lay[i][j] &= 0xE0u;   /* (no such layer; its length stays) */
             if (!part_ok(st.step_part[i][j])) st.step_part[i][j] = 0;
         }
     for (i = 0; i < NLAYER; i++) {
@@ -267,6 +276,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             }
         st.inst = keep;
     }
+    echo_time(st.ip[st.inst].fx[1]);             /* (before 0.5.0 each had its own, and what was heard was this one) */
     song_tidy();
     eng_init(0);
     ui_init();
