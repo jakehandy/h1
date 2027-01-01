@@ -1,6 +1,6 @@
 /* The settings pages' map of squares (#80): every page SELECT walks to has its square, lit while the
- * page is up, in the order SELECT walks them. The pages with no button of their own -- MIDI, SETUP and
- * PLAY -- get a row under the panel's two, so scrolling past SEQ no longer loses the place. Run by
+ * page is up, in the order SELECT walks them. The pages with no button of their own -- MIDI, SETUP, PLAY
+ * and CHORD -- get a row under the panel's two, so scrolling past SEQ no longer loses the place. Run by
  * tests/run_tests.sh: the core alone, its panel worked as a hand would. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,11 +25,11 @@ static void go(int msec)
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 
 /* where a page's square stands: the panel's map for the pages with a button (PAGE_AT in ui.c), the
- * new row under it for MIDI, SETUP and PLAY, in the order SELECT walks them */
+ * new row under it for MIDI, SETUP, PLAY and CHORD, in the order SELECT walks them */
 static int sq(int p)
 {
-    static const uint8_t col[11] = {0, 0, 1, 2, 3, 5, 2, 3, 0, 1, 2};
-    static const uint8_t row[11] = {1, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2};
+    static const uint8_t col[NPAGE] = {0, 0, 1, 2, 3, 5, 2, 3, 0, 1, 2, 3};
+    static const uint8_t row[NPAGE] = {1, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2};
     return h1_framebuffer()[(12 + row[p] * 11 + 4) * FB_W + 165 + col[p] * 11 + 4];
 }
 
@@ -56,6 +56,10 @@ int main(void)
     h1_control_set(H1_ENC_SELECT, PG_PLAY);
     go(300);
     CHECK(h1_page() == PG_PLAY && sq(PG_PLAY) > 150 && sq(PG_SETUP) < 120, "PLAY lit, SETUP dim");
+
+    h1_control_set(H1_ENC_SELECT, PG_CHORD);
+    go(300);
+    CHECK(h1_page() == PG_CHORD && sq(PG_CHORD) > 150 && sq(PG_ARP) < 120, "CHORD lit, ARP dim");
 
     /* home takes no square: the map is the pages SELECT walks */
     tap(H1_BTN_HOME);

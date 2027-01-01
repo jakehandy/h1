@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **CHORD**: one key plays a chord. Hold ARP for its page: STYLE (BLOCK, or a strum UP, DOWN, ALT or RAND), TYPE
+  (from the scale, one of twelve, or HAND: the lowest seven keys pick it as you play), VOICING and SPEED (in ms, or
+  synced to TEMPO). STYLE also has UP2, HARP and SLOP, and the ARP's MODEs, which keep playing while the key is
+  down. Each instrument has its own, and it is CHORD or ARP, not both. The ARP page now opens as ARP is let go, as
+  GLO's and SEQ's do.
+- Fourteen more ARP MODEs: DNUP, IN, OUT, THUMB, PINKY, LEAP, TWICE, OCTS, DUO, OOMPA, WALK, SHUF, GALOP and TRES.
+  The one called CHORD is now **PULSE**, so it is not taken for the CHORD page.
+- Four more SCALEs on the KEYS page: MIXO (Mixolydian), LYDIAN, PHRYG (Phrygian) and HMINOR (harmonic minor).
+
 ## 0.5.0
 
 Identity `FM-1_481000500`. Bugs and small asks from the GitHub issues and Reddit since 0.4.0. Saved states and

@@ -249,13 +249,15 @@ static void input(void)
 
 static void lights(void)
 {
-    uint32_t b = h1_button_leds(), kl = h1_key_leds(), i;
+    uint32_t b = h1_button_leds(), kl = h1_key_leds(), mid = h1_key_mid(), i;
     memset(panel.led, 0, sizeof panel.led);
     for (i = 0; i < NB + NKEY; i++) {
         uint8_t q = led_pos[i];
         int on = i < NB ? (int)(b >> i & 1u) : (int)(kl >> (i - NB) & 1u);
         if (q != 0xFF && on)
             panel.led[q >> 2][q & 3u] = 255;
+        else if (q != 0xFF && i >= NB && (mid >> (i - NB) & 1u))
+            panel.led[q >> 2][q & 3u] = 64;
     }
 }
 

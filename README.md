@@ -200,7 +200,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | ALGORITHM | One of the instrument's eight algorithms. Each keeps its own four knob settings |
 | KNOB 1–4 | Home screen: the instrument's four live modulations. Settings page: its four columns |
 | SELECT | Home screen: tempo. Settings page: next page. Writing steps: moves the cursor |
-| FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP and PLAY pages |
+| FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP, PLAY and CHORD pages |
 | REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. Step: REC turns step-write on and off, PLAY runs the pattern |
 | EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Writing steps: leaves a rest |
 | hold a key, turn KNOB 1 | Writing steps: the length of the notes the key put on its step, `LENGTH` 1, 2, 3, 4, 6, 8, 12 or 16 steps |
@@ -210,6 +210,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | hold SEQ | Swap LOOP and STEP |
 | GLO | The GLOBAL page also shows the battery: three bars, or `USB` while a computer powers the FM-1. `BATTERY LOW` comes up when the last bar goes |
 | hold GLO | Metronome: CLICK REC, CLICK ON, CLICK OFF |
+| hold ARP | The CHORD page: one key plays a chord |
 | SEQ + REC | LAYERS on and off (on by default): with it on, each take keeps its own instrument, algorithm and settings |
 | hold REC | Clear the loop or the pattern. With LAYERS on: clear what was recorded on the instrument in hand. Keep holding to three seconds and the screen asks `TAP REC: CLEAR ALL`: tap REC within three seconds to clear everything, or any other button to keep it |
 | hold PLAY | With LAYERS on: the layer view. The white keys are the layers: tap one to mute it, hold one to solo it, hold one and turn SELECT for its volume, hold one and press REC to clear it. A quick tap of PLAY still stops and starts |
@@ -217,10 +218,10 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | hold HOME | Silence everything |
 | hold OCT − and OCT + | USB host for a keyboard, or back to the computer (a tap of both is the middle octave) |
 | hold SAVE | Reset the algorithm in hand: its four knobs go back to how they came (everything else saves by itself) |
-| hold SAVE for two seconds | Reset this instrument: every algorithm's knobs, and its FX, ENV, LFO and ARP pages |
+| hold SAVE for two seconds | Reset this instrument: every algorithm's knobs, and its FX, ENV, LFO, ARP and CHORD pages |
 | hold SAVE for four seconds | Reset every instrument, and the KEYS and GLOBAL pages. The sequencer and what it holds are left alone |
 
-A button with a hold does its tap when you let go, so holding SEQ or GLO never opens the page, and
+A button with a hold does its tap when you let go, so holding SEQ or GLO never opens its page, and
 holding EDIT never pins the strip.
 
 MASTER is one knob for two volumes, and it can only say where it stands. After you have turned it
@@ -252,6 +253,63 @@ while the pattern plays too, on the step the key's note landed on.
 | 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud. USB audio stays at full level |
 | 3 | KEY VEL | The velocity the FM-1's own keys play at: 127 as before, or down to 32, to sit with an external keyboard's softer notes |
 | 4 | TRANSP | The panel's keys up or down to 12 semitones. Scale and root stay on the keys you play, so a shape you know plays in another key |
+
+**The ARP page's MODE** is the order the held notes are played in, over RANGE octaves:
+
+| MODE | What it plays |
+|---|---|
+| UP, DOWN | Low to high, high to low |
+| UPDN, DNUP | Up and back, down and back |
+| RAND | Any note |
+| SHUF | Every note once, in a new order each time round |
+| WALK | A step up or down from the last |
+| ORDER | In the order you pressed them |
+| IN, OUT | From the two ends to the middle, or from the middle out |
+| THUMB, PINKY | The lowest, or the highest, between each of the others |
+| LEAP | Skipping one up, then back one: 1 3 2 4 3 5 |
+| TWICE | Each note twice |
+| OCTS | Each note, then the same an octave up |
+| DUO | Two at once, one apart |
+| PULSE | All of them at once (this was called CHORD) |
+| OOMPA | The lowest, then the rest together |
+| GALOP, TRES | UP with gaps: da . da da, or 3 + 3 + 2 |
+
+**The CHORD page** (hold ARP) makes one key play a chord. It belongs to the instrument, as ARP does, and it is one or
+the other: turning CHORD on turns ARP off, and the other way round. ARP's light stays on while CHORD is.
+
+| Knob | Setting | What it does |
+|---|---|---|
+| 1 | STYLE | OFF, BLOCK (all at once), a strum, or a repeating one: below |
+| 2 | TYPE | KEY and KEY7 build a chord of three or four notes from the KEYS page's ROOT and SCALE, so in C major D is D minor. On CHROM that is ROOT's major. The rest play the same chord on every key: MAJ, MIN, 7, MAJ7, MIN7, SUS4, SUS2, 6, ADD9, DIM, AUG, 5. Past those, HAND: below |
+| 3 | VOICING | ROOT, 1ST and 2ND (inversions), OPEN (the second note up an octave), BASS (the root an octave under it too) |
+| 4 | SPEED | The time from one note of a strum to the next: 10 to 200 ms, or past that in time with TEMPO, 1/32 to 1/4. With a repeating STYLE it is RATE |
+
+**STYLE**'s strums play the chord once: UP, DOWN, ALT (up, then down), RAND (any order), UP2 (up through two octaves),
+HARP (a fast sweep up three) and SLOP (up, with loose timing). After those come the repeating styles, which keep
+playing while the key is down: ARPUP, ARPDN, then UPDN to TRES as on the ARP page (PULSE repeats the whole chord).
+Their RATE is on knob 4; RANGE and GATE are the ARP page's (tap ARP). KEYS' HOLD keeps one going hands-free.
+
+**TYPE HAND** picks the chord as you play. The lowest seven keys stop being notes and choose it, and the keys from C up
+play it. With none held, the chord is the scale's, as KEY.
+
+| Key | Chord | | Key | Adds |
+|---|---|---|---|---|
+| F# | DIM | | F | 6 |
+| G# | MIN | | G | 7 |
+| A# | MAJ | | A | MAJ7 |
+| G# + A# | SUS4 | | B | 9 |
+| F# + A# | AUG | | | |
+
+Hold it as you press the root. A chord already sounding stays as it is, so you can have the next one ready while the
+last still rings. A repeating STYLE is the exception: it takes the change at once, from its next step, and keeps it when
+you let go; F, G, A or B alone adds to the chord it is playing. The seven glow at half so you can see which they are, and light fully while held (on the SEQ page and while
+writing steps the keys show the pattern instead). The screen names what is held. Keys on a MIDI keyboard all play roots, so its
+whole range is free while the FM-1's keys pick.
+
+Let go during a strum and the notes still to come are not played. A loop or a step holds the chord's notes, so it
+keeps them whatever the page says later; SNAP moves a strum as one, and a step plays all of its notes together.
+MIDI in plays chords too, and MIDI out sends every note. A chord takes three to five of the eight voices, and
+all eight with everything HAND can add; UP2 and HARP take more, and the oldest notes give way.
 
 The four knobs belong to the algorithm. Turn ALGORITHM and they stand where you last left them on
 that algorithm, not where they were on the one before. The settings pages and the instrument's

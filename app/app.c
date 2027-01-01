@@ -677,6 +677,7 @@ void app_frame(void)
     b = (b & ~play) | (b & play ? LED_PLAY_GREEN : 0u);      /* PLAY's second, green: as plat_leds had it */
     db = (db & ~play) | (db & play ? LED_PLAY_GREEN : 0u);
     plat_lights(b, k, db, h1_key_dim(), 2);                  /* the unlit keys glow dimly too now (#91) */
+    plat_lights_mid(0, h1_key_mid());            /* (after h1_key_leds, which works it out) */
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
      * loop goes into its ring a page a frame, playing or not (ring_step). */
