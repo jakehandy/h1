@@ -113,6 +113,18 @@ static void midi_in(void)
     }
 }
 
+#ifndef PLAT_HOST
+#include "trs.h"
+static volatile uint8_t in_render;                          /* this tick interrupts app_render (one way only) */
+void app_tick(void)
+{
+    if (!in_render)                                         /* (as fm1-base's own poll of the jack) */
+        trs_tick();
+}
+#else
+void app_tick(void) {}
+#endif
+
 static void speak(void);
 
 /* USB host (fm1.toml usb_host): the core asks with OCT- and OCT+ held (h1_usb_host_fn), the platform switches
@@ -495,6 +507,7 @@ void app_init(void)
     h1_while_drawing(send_some);
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
+    plat_usb_audio_full(1);                                 /* USB audio at full level, whatever MASTER says (h1_gain) */
 #if TWO_CORES
     if (plat_cpu2_set(1) == 0)                              /* (app_init is the one moment it can start) */
         h1_two_cores(core2_run, core2_wait);
@@ -522,46 +535,35 @@ void app_init(void)
     }
 }
 
+/* What the speaker and the headphones get of the sound (app.h APP_GAIN; fm1-base slides it across a block). MASTER's
+ * curve is the fourth power of the knob's position, as the FM-1's own. Held (the knob is the instrument's volume just
+ * now), it is the place it was held at; PLAY's MAX VOL (0.4.0) makes MASTER all the way up what it is at that place. */
+uint32_t h1_gain(uint32_t master)
+{
+    int held = h1_global_volume();
+    float p = (held < 0 ? (float)master * (1.0f / 4096.0f) : (float)held * 0.001f) * (float)h1_volume_cap() * 0.001f;
+    p *= p;
+    return (uint32_t)(p * p * 4096.0f + 0.5f);
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    static float gain_now;
-    int held = h1_global_volume();                          /* (the knob may be the instrument's just now) */
-    float p = (float)held * 0.001f;                         /* (held: a position, 0..1000, as h1_master was given it) */
-    /* master_q12 is already fm1-base's square of the knob's position (APP_GAIN), so a held position is squared
-     * here first: the held volume is then the one the knob gave a moment ago. (It was not, and holding made
-     * everything louder: #38.) */
-    float c = (float)h1_volume_cap() * 0.001f;              /* PLAY's MAX VOL (0.4.0): MASTER all the way up gives
-                                                             * what it gives at that place, and less below */
-    float m = (held < 0 ? (float)master_q12 * (1.0f / 4096.0f) : p * p) * c * c;
-    float gain = m * m;                                     /* and the square of that: MASTER's curve on the FM-1 */
-    uint32_t i, t0 = plat_ticks24(), us;
-#if PLAT_USB_CH >= 8
-    uint32_t run = 0;
-    int16_t *u = plat_usb_ch(0, &run);                      /* the stems, at MASTER too (NULL: nobody records) */
+    uint32_t t0 = plat_ticks24(), us;
+    (void)master_q12;                                       /* (always full: h1_gain comes after) */
+#ifndef PLAT_HOST
+    in_render = 1;
 #endif
     h1_render(lr, n);                                       /* 24-bit, already limited */
-    for (i = 0; i < n; i++) {
-        gain_now += (gain - gain_now) * 0.004f;             /* ~5 ms: turning MASTER does not click */
-        lr[2 * i] = (int32_t)((float)lr[2 * i] * gain_now);
-        lr[2 * i + 1] = (int32_t)((float)lr[2 * i + 1] * gain_now);
-#if PLAT_USB_CH >= 8
-        if (u) {
-            int32_t g = (int32_t)(gain_now * 32768.0f), k;
-            if (!run && !(u = plat_usb_ch(i, &run)))
-                continue;
-            for (k = 0; k < 8; k++)
-                u[k] = (int16_t)(u[k] * g >> 15);
-            u += PLAT_USB_CH_STRIDE;
-            run--;
-        }
-#endif
-    }
     us = US(plat_ticks24() - t0);
     pf_audio += us;
     pf_blocks++;
     if (us > pf_audio_max)
         pf_audio_max = us;
     pf_block_us = n * 1000000u / 44100u;
+#ifndef PLAT_HOST                                           /* (a computer's clock would make the tests' sound its own) */
+    h1_load((int)(us * 100u / pf_block_us));                /* the CPU guard: fewer voices before a block runs late */
+    in_render = 0;
+#endif
 }
 
 void app_panic(void) { h1_midi(0xB0, 123, 0); }
@@ -655,6 +657,7 @@ void app_frame(void)
     input();
     usb_news();
     ex_step();
+    h1_battery(plat_battery());
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
@@ -670,8 +673,10 @@ void app_frame(void)
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
-    plat_glow(1);
-    plat_leds(h1_button_leds(), h1_key_leds());
+    uint32_t b = h1_button_leds(), k = h1_key_leds(), play = 1u << B_PLAY, db = ((1u << NB) - 1u) & ~b;
+    b = (b & ~play) | (b & play ? LED_PLAY_GREEN : 0u);      /* PLAY's second, green: as plat_leds had it */
+    db = (db & ~play) | (db & play ? LED_PLAY_GREEN : 0u);
+    plat_lights(b, k, db, h1_key_dim(), 2);                  /* the unlit keys glow dimly too now (#91) */
     plat_lights_mid(0, h1_key_mid());            /* (after h1_key_leds, which works it out) */
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The

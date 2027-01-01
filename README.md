@@ -147,14 +147,14 @@ it: the FM-1 isn't a sound card for the computer.
 
 | Channels | What's on them |
 |---|---|
-| 1-2 | The whole mix at the MASTER volume, the same as the speaker |
+| 1-2 | The whole mix, at full level: MASTER and MAX VOL only turn the speaker and the headphones |
 | 3-4 | Stem 1: the instrument of the first layer in the layer view |
 | 5-6 | Stem 2: the instrument of the next layer on another instrument |
 | 7-8 | Stem 3: the next one again |
 | 9-10 | Stem 4: everything else |
 
-Each stem is an instrument at its own volume and MASTER, dry: ECHO, SPACE, TONE, the metronome and
-the cue voice are only on 1-2, because they run over the whole mix. With fewer than three instruments
+Each stem is an instrument at its own volume, dry: ECHO, SPACE, TONE, the metronome and
+the cue voice are only on 1-2. With fewer than three instruments
 on the loop's layers, the instrument in hand takes the next free stem, so without LAYERS what you
 play is on 3-4. Two layers on the same instrument share its stem. A layer keeps its stem while muted, so a take
 in a DAW keeps its tracks; a layer with no notes left takes none. A recording app that wants stereo
@@ -165,7 +165,8 @@ takes channels 1 and 2. To split a ten-channel file into five stereo ones, run
 
 - Notes play the instrument in hand at their velocity, about 20 dB from the softest to the hardest,
   and darker the softer they are. The FM-1's own keys play at full.
-- CC 20 to 23 turn the four knobs. CC 123 stops every note.
+- CC 20 to 23 turn the four knobs. CC 123 stops every note. Program Change and CC 24 pick the
+  instrument and the algorithm.
 - Off until you turn them on, on the MIDI page: pitch bend (BEND, 2 or 12 semitones), the mod wheel
   (WHEEL, deeper live modulation) and a sustain pedal (PEDAL, CC 64).
 - The loop and the step sequencer record the velocity and play it back.
@@ -175,6 +176,8 @@ takes channels 1 and 2. To split a ten-channel file into five stereo ones, run
 - The notes of the keys, the arpeggiator and the sequencer, so a DAW can record what you play as
   MIDI, or h1 can play another synth.
 - CC 20 to 23 as the four knobs turn.
+- Program Change and CC 24 as the instrument or the algorithm changes, so a DAW or a patch
+  librarian can follow along. A change that came in over MIDI is not sent back out.
 - A note that came in over MIDI isn't sent back out, so a DAW that echoes its input doesn't loop.
 
 **The loop as a MIDI file.** Send h1 the SysEx message `F0 7D 68 31 4C F7` over USB-MIDI and it sends
@@ -200,10 +203,12 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP, PLAY and CHORD pages |
 | REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. Step: REC turns step-write on and off, PLAY runs the pattern |
 | EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Writing steps: leaves a rest |
+| hold a key, turn KNOB 1 | Writing steps: the length of the notes the key put on its step, `LENGTH` 1, 2, 3, 4, 6, 8, 12 or 16 steps |
 | OCT − / + | Octave, two each way. Press both for the middle octave |
 | MASTER | Volume of everything. A ring in the middle of the screen shows it while it turns, marked GLOBAL |
 | hold EDIT, turn MASTER or SELECT | Volume of the instrument in hand. The same ring, marked INSTRUMENT. MASTER sets it to where the knob stands, SELECT moves it a step a click. Holding EDIT alone shows where it stands |
 | hold SEQ | Swap LOOP and STEP |
+| GLO | The GLOBAL page also shows the battery: three bars, or `USB` while a computer powers the FM-1. `BATTERY LOW` comes up when the last bar goes |
 | hold GLO | Metronome: CLICK REC, CLICK ON, CLICK OFF |
 | hold ARP | The CHORD page: one key plays a chord |
 | SEQ + REC | LAYERS on and off (on by default): with it on, each take keeps its own instrument, algorithm and settings |
@@ -228,13 +233,24 @@ On the SEQ page or while writing steps (or always, with LEDS on the SETUP page s
 there are notes, with the playing step flipped. Up to sixteen steps each key is a step, up to
 thirty-two each key is two. A step holds up to eight notes. With LEDS set to SCALE, the keys in the
 KEYS page's scale are lit instead (the roots, on CHROM), a played one goes dark, and the steps stay off the keys.
+Unlit keys glow dimly, the way the unlit buttons do, so the panel can be found in a dark room; in the layer view a layer that is
+there but muted (or left out of the part playing) glows dimly, and the layers with nothing stay dark.
+
+A step's notes last one step unless you say otherwise. While writing steps, keep the key (or the chord)
+down and turn KNOB 1: the screen says `LENGTH 3`, and those notes are held three steps. The lengths are
+1, 2, 3, 4, 6, 8, 12 and 16 steps. Knob 1 is the instrument's again as soon as the keys are up, and its
+setting doesn't move meanwhile. A long note rings over the steps after it, whatever they hold, and round
+the end of the pattern; the same note on a later step cuts it short and is struck again. On the screen a
+long step has a bar from its top over the steps it is held across. A new chord or a rest on the step
+starts again from one. With LAYERS on, each instrument's notes on a step have their own length. It works
+while the pattern plays too, on the step the key's note landed on.
 
 **The PLAY page** (SELECT on past SETUP) is for playing out. Each setting starts as before.
 
 | Knob | Setting | What it does |
 |---|---|---|
-| 1 | FX | EACH (as before) or ALL: every instrument gets the FX of the one in hand, and a change on the FX page goes to all of them, so changing instrument (or a layer on another) no longer changes the echo or the space |
-| 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud |
+| 1 | FX | EACH: every instrument has its own ECHO, SPACE and TONE, and a layer keeps them when you pick another instrument. ALL: every instrument gets the FX of the one in hand, and a change on the FX page goes to all of them. TIME is one setting for all either way, because there is one echo |
+| 2 | MAX VOL | A cap on MASTER, 100% down to 20%: MASTER all the way up gives what it gave at that place, so the FM-1 can be handed to someone without it getting loud. USB audio stays at full level |
 | 3 | KEY VEL | The velocity the FM-1's own keys play at: 127 as before, or down to 32, to sit with an external keyboard's softer notes |
 | 4 | TRANSP | The panel's keys up or down to 12 semitones. Scale and root stay on the keys you play, so a shape you know plays in another key |
 
@@ -331,7 +347,8 @@ instrument in hand and its knobs save once nothing is sounding. The step pattern
 **SONG** makes parts of the layers and plays them one after another. In the layer view (PLAY held),
 mute the layers a part should leave out and press OCT+: that is a part. Make up to sixteen, then press
 EDIT to turn the song on. The loop plays one part a pass, the next as it comes round, and the last goes
-back to the first. OCT- takes the last part off. The view's title says `SONG 2/4` while it plays. With
+back to the first. While it's on, a tap on a layer's key takes that layer out of the part playing, or puts it
+back. OCT- takes the last part off. The view's title says `SONG 2/4` while it plays. With
 the song on, the part says what is heard (a solo still wins); a layer recorded after the parts were
 made plays in all of them. The parts are saved with the loop, and CLEAR ALL clears them. In STEP the
 same, a part a time round the pattern.

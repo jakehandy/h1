@@ -338,5 +338,5 @@ const InstDef inst_urchin = {
     {"KEYS", "BELL", "BASS", "BRASS", "ORGAN", "GLASS", "METAL", "CHAOS"},
     {{20, 45, 8, 45}, 0, {0, 40, 60, 30}, {0, 55, 0, 0}, {18, 3, 20, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.26f,
-    urchin_block, urchin_note, urchin_render, 0, urchin_draw,
+    urchin_block, urchin_note, urchin_render, 0, urchin_draw, 0,
 };

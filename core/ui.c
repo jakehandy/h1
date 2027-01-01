@@ -4,6 +4,7 @@
  *
  *   PRESETS    the instrument               ALGORITHM   its algorithm (8 each)
  *   KNOB 1-4   home: the instrument's four live modulations. A page: its four columns.
+ *              (writing steps, a key held: knob 1 is the length of the step under it)
  *   SELECT     home: tempo (the step cursor while writing steps). A page: the next or previous page.
  *   FX SEL ENV LFO GLO ARP SEQ   open that page; again, or HOME, goes back
  *   SEQ held   swaps the sequencer between LOOP and STEP
@@ -271,9 +272,14 @@ static int accel(int enc, int d)
     return d * m;
 }
 
+/* A change that came in over MIDI (#59): the instrument and the algorithm are not sent back out. */
+static int midi_sel;
+static void set_algo(int a);
+
 static APART void set_instrument(int i)
 {
     int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE);
+    int was = st.inst;
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
@@ -289,6 +295,9 @@ static APART void set_instrument(int i)
     if (hint)
         toast(st.seq[6] ? "REC: NEW LAYER" : "SEQ + REC: LAYERS", 0, 0, 0, -1);
     mark_dirty();
+    if (!midi_sel && i != was && eng_midi_fn)           /* the instrument out to a computer, as the knobs
+                                                          go (#59) */
+        eng_mout3(0xC0u, (uint8_t)i, 0);
 }
 
 static APART void open_page(int pg)
@@ -373,6 +382,20 @@ static APART void lv_key_up(int k)
     Layer *l = &st.layer[k];
     if (!l->part) {
         lv_toast(k, " EMPTY");
+        return;
+    }
+    if (songp.on && songp.n) {                   /* SONG: in or out of the part playing (0.5.0: the parts say what is
+                                                  * heard, so a mute did nothing, #79) */
+        int p = eng_song_part(), i;
+        uint16_t bit = (uint16_t)(1u << k);
+        if (!(songp.known & bit)) {              /* (a layer newer than the parts was in all of them) */
+            for (i = 0; i < NSONG; i++)
+                songp.mask[i] |= bit;
+            songp.known |= bit;
+        }
+        songp.mask[p] ^= bit;
+        toast("PART ", p + 1, 1, songp.mask[p] & bit ? ": LAYER IN" : ": LAYER OUT", -1);
+        mark_dirty();
         return;
     }
     l->rsv[1] ^= LAY_MUTE;
@@ -513,7 +536,7 @@ static APART void draw_layview(void)
     int i;
     char b[4], b2[16];
     g_mode(G_PAINT);
-    g_rect(4.0f, 30.0f, 232.0f, 178.0f, 0.0f);
+    g_rect(4.0f, 30.0f, 232.0f, 168.0f, 0.0f);   /* (down to where a toast begins: it was cut, #79) */
     g_mode(G_MAX);
     if (songp.n) {                               /* SONG: "SONG 2/4" playing, "SONG 4 PARTS" off */
         char *d = put_s(b2, "SONG ");
@@ -580,7 +603,10 @@ SMALL void h1_key(int key, int down)
     if ((down || !key_down[key]) && layview_key(key, down))
         return;
     if (down) {
-        int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
+        int note = 53 + key + 12 * st.octave;
+        if (!insts[st.inst]->drum)               /* (a kit has a drum on every key: a scale would take some away, #97) */
+            note = scale_snap(note);
+        note += opt[OPT_TRANS] - TRANS_MID;
         if (key_down[key])
             return;
         if (key < HAND_KEYS && hand_on()) {
@@ -629,6 +655,15 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: the four knobs */
         KNOBS_NOW(st.inst)[d1 - 20] = (uint8_t)(((d2 & 127) * 100 + 63) / 127);
         knob_touch[d1 - 20] = 0.0f;
+    }
+    else if (type == 0xC0u) {                             /* Program Change: the instrument, in and out (#59) */
+        midi_sel = 1;
+        set_instrument(d1 & 15u);
+        midi_sel = 0;
+    } else if (type == 0xB0u && d1 == 24) {               /* CC 24: the algorithm, in and out (#59) */
+        midi_sel = 1;
+        set_algo(d2 & 127);
+        midi_sel = 0;
     }
 }
 
@@ -916,10 +951,11 @@ static APART void holds(void)
         mark_dirty();
     }
     if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 1 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_INST) {
-        int alg = st.ip[st.inst].algo, i;
+        int alg = st.ip[st.inst].algo, i, time = st.ip[st.inst].fx[1];
         btn_fired[H1_BTN_SAVE] = 2;
         st.ip[st.inst] = insts[st.inst]->def;
         chord_unpack();
+        echo_time(time);                         /* (TIME is everyone's: it stays) */
         knobs_default(st.inst, -1);
         vis.algo_prev = alg;
         vis.algo = st.ip[st.inst].algo;
@@ -937,6 +973,7 @@ static APART void holds(void)
             knobs_default(i, -1);
         }
         chord_unpack();
+        echo_time(insts[0]->def.fx[1]);
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 112;
         st.glo[1] = 0;
@@ -980,6 +1017,8 @@ static void set_algo(int a)
     vis.algo_t = 0.0f;
     toast(insts[st.inst]->algo[a], 0, 0, 0, a);
     mark_dirty();
+    if (!midi_sel && eng_midi_fn)                        /* and the algorithm, as CC 24 (#59) */
+        eng_mout3(0xB0u, 24u, (uint8_t)a);
 }
 
 static void set_tempo(int bpm)
@@ -1041,6 +1080,8 @@ static APART void set_param(int i, int v)
         }
         chord_pack();
     }
+    if (page == PG_FX && i == 1)
+        echo_time(v);
     if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
@@ -1058,6 +1099,19 @@ static APART void set_param(int i, int v)
 }
 
 static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
+
+/* Writing steps with a key down: knob 1 is not the instrument's but the length of the notes the key put on
+ * its step, one of STEP_LENS a click. */
+static int step_len_live(void) { return step_cursor_live() && seq.held; }
+static void set_step_len(int c)
+{
+    c = iclamp(c, 0, NSLEN - 1);
+    if (c != seq.len) {
+        eng_post(EV_STEP_LEN, c);
+        seq.len = c;                             /* (until the engine says so itself) */
+    }
+    toast("LENGTH ", STEP_LENS[c], 1, 0, -1);
+}
 
 SMALL void h1_encoder(int enc, int d)
 {
@@ -1085,7 +1139,9 @@ SMALL void h1_encoder(int enc, int d)
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME)
+        if (i == 0 && step_len_live())
+            set_step_len(seq.len + d);
+        else if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
         else {
             const ParamDef *p = page_param(page, i);
@@ -1133,7 +1189,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME) {
+        if (i == 0 && step_len_live()) {
+            v = iclamp(seq.len, 0, NSLEN - 1); b = NSLEN - 1; nm = "LENGTH";
+            put_i(d, STEP_LENS[v]);
+        } else if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
@@ -1180,7 +1239,9 @@ SMALL void h1_control_set(int enc, int v)
             goto_page(iclamp(v, 1, NPAGE - 1));
         break;
     default:
-        if (page == PG_HOME) {
+        if (enc == H1_ENC_K1 && step_len_live())
+            set_step_len(v);
+        else if (page == PG_HOME) {
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
         } else
@@ -1271,12 +1332,12 @@ static void draw_toast(void)
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
-    w = g_text_w(toast_s, 15.0f);
+    w = minf(g_text_w(toast_s, 15.0f), 216.0f);  /* (a longer one is drawn smaller, #79) */
     g_mode(G_PAINT);
     g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
-    g_text(120.0f, y, toast_s, 15.0f, 2.0f, 1.0f, 1);
+    fit_text(120.0f, y, toast_s, 15.0f, 216.0f, 1.0f);
     if (toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
             f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
@@ -1318,7 +1379,7 @@ static void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] && name_t >= 1.05f) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 1 && name_t >= 1.05f) {
         /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
          * new instrument's name has had its moment */
         if (ring_t >= RING_STAYS + 0.4f)
@@ -1363,12 +1424,48 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
 }
 
+/* The battery (0.5.0, #113), as the platform reads it: three bars at the right of the GLOBAL page, or USB while a
+ * computer powers the FM-1. A word when the last bar goes. */
+static int batt = -1;
+SMALL void h1_battery(int bars)
+{
+    if (bars == 0 && batt > 0 && batt < 4)
+        toast("BATTERY LOW", 0, 0, 0, -1);
+    batt = bars;
+}
+
+static APART void draw_battery(void)
+{
+    const f32 x = 204.0f, y = 34.0f;
+    int i;
+    if (batt < 0)
+        return;
+    if (batt > 3) {
+        g_text(229.0f, y, "USB", 8.0f, 1.2f, 0.7f, 2);
+        return;
+    }
+    g_rect(x, y, 22.0f, 1.0f, 0.7f);
+    g_rect(x, y + 8.0f, 22.0f, 1.0f, 0.7f);
+    g_rect(x, y, 1.0f, 9.0f, 0.7f);
+    g_rect(x + 21.0f, y, 1.0f, 9.0f, 0.7f);
+    g_rect(x + 23.0f, y + 3.0f, 2.0f, 3.0f, 0.7f);
+    for (i = 0; i < batt; i++)
+        g_rect(x + 2.0f + (f32)i * 6.0f + (f32)(i > 0), y + 2.0f, 5.0f, 5.0f, 1.0f);
+}
+
+/* where a step's notch stands along the bottom */
+static f32 notch_x(int i, f32 pitch, f32 gap, int pb, f32 w)
+{
+    return (f32)ifloor(4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f + 0.5f);
+}
+
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
- * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
+ * stands up, the one sounding is brightest, and the write cursor blinks under a dot. A step whose
+ * notes are longer than a step has a bar from its top over the steps they are held across. */
 static void draw_seq_mark(void)
 {
-    int s = seq.loop_state, i, n, pb, show;
+    int s = seq.loop_state, i, j, k, n, pb, show;
     f32 gap, pitch, w, x;
     if (seq.mode == SEQ_LOOP) {
         if (s == LOOP_EMPTY || s == LOOP_IDLE)
@@ -1402,8 +1499,7 @@ static void draw_seq_mark(void)
         int acc = seq_accent((i % pb) * seq_grid_ticks()), full = st.steps[i][0] != 0;
         int at = seq.playing && i == seq.at, cur = seq.write && !seq.playing && i == seq.cursor;
         f32 h = full ? 7.0f : (acc == 2 ? 4.0f : (acc ? 3.0f : 2.0f)), a = full ? 0.85f : (acc ? 0.5f : 0.3f);
-        x = 4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f;
-        x = (f32)ifloor(x + 0.5f);
+        x = notch_x(i, pitch, gap, pb, w);
         if (at) {
             h = full ? 10.0f : 5.0f;
             a = 1.0f;
@@ -1422,6 +1518,19 @@ static void draw_seq_mark(void)
         g_mode(G_MAX);
         g_rect(x, 239.0f - h, w, h, a);
     }
+    for (i = 0; i < n; i++) {
+        int len = 1;
+        for (j = 0; j < NSNOTE; j++)
+            if (st.steps[i][j])
+                len = imax(len, STEP_LENS[SLEN(st.step_lay[i][j])]);
+        for (k = 1; k < len && k < n; k++) {     /* (round the end of the pattern, as it sounds) */
+            f32 x1 = notch_x((i + k) % n, pitch, gap, pb, w) + w, x0 = maxf(0.0f, x1 - pitch);
+            g_mode(G_PAINT);
+            g_rect(x0, 231.0f, x1 - x0, 3.0f, 0.0f);
+            g_mode(G_MAX);
+            g_rect(x0, 232.0f, x1 - x0, 1.0f, 0.7f);
+        }
+    }
 }
 
 static void draw_page(void)
@@ -1434,19 +1543,22 @@ static void draw_page(void)
     if (page == PG_GLO) {                        /* what holding this page's button does */
         put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
+        draw_battery();
     }
     if (page == PG_ARP || page == PG_CHORD)
         g_text(13.0f, 43.0f, page == PG_ARP ? "HOLD ARP: CHORD" : hand_on() ? "F TO B: PICK  C UP: PLAY" : "TAP ARP: ARP", 8.0f, 1.0f, 0.5f * intro, 0);
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
          * as a marquee, still for a moment when the page opens, then round and round. */
-        const char *hint[4];
-        f32 wd[4], total = 0.0f, off, x;
+        const char *hint[5];
+        f32 wd[5], total = 0.0f, off, x;
         int nh = st.seq[6] ? 4 : 3;
         hint[0] = "HOLD SEQ: LOOP / STEP";
         hint[1] = st.seq[6] ? "SEQ + REC: LAYERS ON" : "SEQ + REC: LAYERS OFF";
         hint[2] = st.seq[6] ? "HOLD REC: CLEAR PART, THEN ALL" : "HOLD REC: CLEAR";
         hint[3] = "NEW INSTRUMENT, REC: A NEW LAYER";
+        if (st.seq[0] == SEQ_STEP)
+            hint[nh++] = "WRITING, KEY HELD: KNOB 1 IS ITS LENGTH";
         for (i = 0; i < nh; i++) {
             wd[i] = g_text_w(hint[i], 8.0f) + 22.0f;
             total += wd[i];
@@ -1468,7 +1580,10 @@ static void draw_page(void)
         g_mode(G_MAX);
     }
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
-        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page || (i == PG_ARP && page == PG_CHORD) ? 1.0f : 0.3f);
+        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+    for (i = PG_BUTTONS; i < NPAGE; i++)         /* the pages with no button of their own (MIDI, SETUP, PLAY, CHORD):
+                                                    a row under the panel's, in the order SELECT walks them (#80) */
+        rsquare(165.0f + (f32)(i - PG_BUTTONS) * 11.0f, 12.0f + 2.0f * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
@@ -1757,8 +1872,9 @@ uint32_t h1_key_leds(void)
         int k, n;
         for (m = 0, k = 0; k < H1_NKEYS; k++) {
             n = 53 + k + 12 * st.octave;
-            if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
-                m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone) */
+            if (insts[st.inst]->drum || (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12))
+                m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone. A drum
+                                                    kit: every key is a drum, so they are all lit) */
         }
         m ^= eng_sounding_lo();
     } else
@@ -1768,6 +1884,22 @@ uint32_t h1_key_leds(void)
         m = (m & ~key_mid) | hand_down();
     }
     return m;
+}
+
+/* #91: the keys that glow dimly rather than staying dark, as the unlit buttons do. In the layer view:
+ * the layers there that have content but are not heard (muted, or left out of the part playing); the
+ * layers with nothing stay dark. Elsewhere: every key not lit. */
+uint32_t h1_key_dim(void)
+{
+    uint32_t m = 0, i;
+    if (layview_on()) {
+        uint32_t heard = lay_heard();
+        for (i = 0; i < NLAYER; i++)
+            if (st.layer[i].part && !(heard >> i & 1u))
+                m |= 1u << WHITE_KEY[i];
+        return m;
+    }
+    return ~h1_key_leds() & ((1u << H1_NKEYS) - 1u);
 }
 
 uint32_t h1_button_leds(void)

@@ -349,5 +349,5 @@ const InstDef inst_ink = {
     {"BRUSH", "REED", "FLUTE", "ERHU", "WHISTLE", "THEREMIN", "FUZZ", "GLITCH"},
     {{35, 30, 50, 10}, 0, {12, 50, 85, 40}, {0, 55, 0, 0}, {22, 4, 30, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.28f,
-    ink_block, ink_note, ink_render, 0, ink_draw,
+    ink_block, ink_note, ink_render, 0, ink_draw, 0,
 };

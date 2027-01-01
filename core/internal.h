@@ -8,6 +8,14 @@
 #define NVOICE 8
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
+/* A step note's length: how many steps it is held, one of eight (STEP_LENS). It is kept in the three bits
+ * of the note's layer byte that a layer (0..NLAYER) leaves free, so the saved state is the same size and
+ * version, a pattern from before reads as every note one step long, and a firmware from before reads one
+ * from now (it takes a long note's layer as none, and plays it a step long). */
+#define SLAY(b) ((uint32_t)(b) & 31u)            /* H1State.step_lay: the layer */
+#define SLEN(b) ((uint32_t)(b) >> 5)             /* and the length, 0..7 into STEP_LENS */
+#define NSLEN 8
+extern const uint8_t STEP_LENS[NSLEN];           /* 1 2 3 4 6 8 12 16 steps */
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
@@ -56,6 +64,7 @@ typedef struct Voice {
     f32 vamp, vk, vlp[2];        /* velocity: the gain, the low-pass's coefficient (1: open) and its two poles */
     f32 last, tail;              /* the last sample it put in the mix (gain in, before the pan), and what is
                                   * left of a jump when it was taken over, dying away */
+    f32 lv;                      /* how loud it has been in the last tenth of a second */
 } Voice;
 
 /* ---- saved parameters ----------------------------------------------------------------- */
@@ -154,7 +163,8 @@ typedef struct H1State {
     uint8_t step_part[NSTEP][NSNOTE];   /* the part each of those notes was played on (PART), 0 = none kept */
     uint8_t knob[NSLOT][NALGO][4];      /* 0..100: the four live modulations of the home screen, each algorithm its own */
     uint8_t step_vel[NSTEP][NSNOTE];    /* each step note's velocity, 0 = 127 (version 8) */
-    uint8_t step_lay[NSTEP][NSNOTE];    /* each step note's layer, 0 = none (it follows its part as it is now) */
+    uint8_t step_lay[NSTEP][NSNOTE];    /* each step note's layer, 0 = none (it follows its part as it is now),
+                                         * and above it the note's length (SLAY, SLEN) */
     Layer layer[NLAYER];
 } H1State;
 
@@ -240,6 +250,8 @@ typedef struct InstDef {
     void (*render)(Voice *v, const Blk *b, f32 *out, int n);
     void (*post)(const Blk *b, f32 *l, f32 *r, int n);
     void (*draw)(const Vis *vis);
+    uint8_t drum;               /* a drum kit: a drum on every note of the octave, so the KEYS page's scale
+                                 * passes it by (#97). Last, so the other instruments' definitions stand. */
 } InstDef;
 
 extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
@@ -305,6 +317,7 @@ enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_REC, EV_PL
        EV_CLEAR,                 /* a = 0: everything recorded; a = 1 + an instrument: only what was played on it */
        EV_STEP_MOVE,             /* the step cursor: a = detents + 128 */
        EV_STEP_REST,             /* empty the step under the cursor and move on */
+       EV_STEP_LEN,              /* the step under the hand (a key held while writing): a = its notes' length, 0..7 */
        EV_SEQ_MODE,              /* loop <-> step: stop whichever was running */
        EV_CUE,                   /* a: one of the cues below */
        EV_SUSTAIN,               /* MIDI's sustain pedal: a = 1 down, 0 up */
@@ -322,6 +335,7 @@ typedef struct SeqInfo {
     int playing, write;          /* step mode */
     int nsteps, per_bar, bars;
     int cursor, at;              /* the step being edited, the step sounding */
+    int held, len;               /* writing, a key down: 1, and the length of the notes it put there (0..7) */
 } SeqInfo;
 void eng_seq_info(SeqInfo *si);
 int seq_bar_ticks(void);                         /* 96 ticks to the quarter note */
@@ -371,6 +385,7 @@ uint32_t eng_sounding_lo(void);                  /* notes sounding, as key bits 
 int eng_seq_leds(uint32_t *out, int page_open, int blink);   /* the pattern on the white keys; 0: not showing */
 uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI out, on MIDI's CHAN */
+void echo_time(int v);                           /* the FX page's TIME: one for every instrument (0.5.0) */
 int eng_silent(void);
 void eng_load(int pct);
 int eng_vcap(void);

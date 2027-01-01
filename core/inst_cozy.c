@@ -611,5 +611,5 @@ const InstDef inst_cozy = {
     {"TINE", "REED", "FELT", "TAPE", "VIBES", "DUSK", "TOY", "RADIO"},
     {{35, 30, 35, 25}, 0, {0, 60, 100, 50}, {0, 55, 0, 0}, {8, 4, 30, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
-    cozy_block, cozy_note, cozy_render, cozy_post, cozy_draw,
+    cozy_block, cozy_note, cozy_render, cozy_post, cozy_draw, 0,
 };
