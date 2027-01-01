@@ -12,6 +12,54 @@
 - The work is shared more evenly between the two cores, SPACE included, and the sine every instrument leans on is
   cheaper.
 
+## 0.5.0
+
+Identity `FM-1_481000500`. Bugs and small asks from the GitHub issues and Reddit since 0.4.0. Saved states and
+loops from 0.4.0 load as they were. Two things sound or record differently: each instrument has its own FX now,
+and USB audio no longer follows MASTER.
+
+**Loops**
+- Notes no longer hang on, and held chords no longer lose a note, as a loop goes round (#109, #79). SNAP moved a
+  note's start to the grid and left its end where you let go, so a short note could end before it began: it
+  rang to the end of the loop on every pass, and a few of those took the voices of a chord held under them. A note
+  is now as long as you played it. The same goes for one played just before the loop's end, and for a key still
+  down when you close the take. A take recorded before 0.5.0 keeps its hanging notes: record it again.
+- With SONG on, a tap on a layer in the layer view takes it out of the part playing, or puts it back (#79). It
+  used to say MUTED and change nothing. The view's messages are no longer cut off at the top.
+- A step's notes can be longer than a step. Writing steps, hold the key (or the chord) and turn KNOB 1: the
+  screen says `LENGTH 3` and the notes are held three steps, one of 1, 2, 3, 4, 6, 8, 12 or 16. Patterns from
+  before play as they did. By ezuk.
+
+**FX**
+- Every instrument has its own ECHO, SPACE and TONE, and a layer keeps them when you pick another instrument
+  (#61, #101). They used to run over the whole mix as the instrument in hand had them. One instrument alone sounds
+  as it did. FX on the PLAY page set to ALL still gives everything the same. There is one echo, so TIME is one
+  setting for all.
+
+**Sound**
+- The guard against crackles works (#64, #79). When the sound takes more than the FM-1 can make in time, h1 is
+  meant to play fewer voices until it fits. It has been in there since 0.3.1 and was never switched on.
+  It goes by the average, so a very heavy moment (many layers under eight-note LAVA chords) can still crackle,
+  less than it did.
+- With all eight voices held, one that has long gone quiet, such as a drum, gives its place up first.
+- LAVA's ACID: LEAN closes the squelch instead of fading the sound out (#92). By aresstokrat.
+
+**MIDI and USB audio**
+- Notes from the TRS jack no longer sound only when the key is let go (#110). The FM-1 can miss counting a byte that
+  has come in, and every message after it then waited for the next one. The fix is Julius Vitkauskas's, from fm1-base.
+- USB audio is always at full level: MASTER and MAX VOL turn the speaker and the headphones only (#83, #93). So
+  MASTER can be all the way down while a computer records.
+  It is louder than before for that reason: turn the computer's input down first.
+- Program Change picks the instrument and CC 24 the algorithm, and both are sent when you change them (#59). By
+  aresstokrat.
+
+**Panel and screen**
+- The GLOBAL page shows the battery: three bars, or `USB` while a computer powers the FM-1. `BATTERY LOW` comes up
+  when the last bar goes (#113).
+- Drum kits ignore the scale on the KEYS page, so every key is its own drum (#97). By aresstokrat.
+- Unlit keys glow dimly, and in the layer view a muted layer's key does too (#91). By aresstokrat.
+- MIDI, SETUP and PLAY have their squares at the top right of a page (#80). By aresstokrat.
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the

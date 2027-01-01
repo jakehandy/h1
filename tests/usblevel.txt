@@ -1,0 +1,41 @@
+# USB audio at full level whatever MASTER and PLAY's MAX VOL say, and the speaker at both (0.5.0: #83, #93).
+# The same key three times: MASTER all the way up, a third up, and up again with MAX VOL at 50%.
+wait 600
+master 4096
+wait 200
+usbwav lv_usb1.wav
+wav lv_out1.wav
+key 12 down
+wait 400
+key 12 up
+wait 400
+usbwavstop
+wavstop
+wait 4000
+master 1400
+wait 200
+usbwav lv_usb2.wav
+wav lv_out2.wav
+key 12 down
+wait 400
+key 12 up
+wait 400
+usbwavstop
+wavstop
+wait 4000
+master 4096
+tap SEQ
+turn SELECT 3
+wait 100
+turn K2 5
+wait 200
+tap HOME
+wait 2000
+usbwav lv_usb3.wav
+wav lv_out3.wav
+key 12 down
+wait 400
+key 12 up
+wait 400
+usbwavstop
+wavstop

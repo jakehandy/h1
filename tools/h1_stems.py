@@ -70,7 +70,7 @@ def main():
     # tests/stems.txt: layers 1, 2 and 3 on stems 1..3, the instrument in hand played over them on stem 4
     bad = []
     for p in range(1, 5):
-        if max(r[p] for r in rows) < 20:
+        if max(r[p] for r in rows) < 0.06 * max(r[0] for r in rows):
             bad.append(f"stem {p} silent")
     for at, p in ((0, 1), (5, 2), (3, 3), (6, 4)):  # each layer's note on its own pair, the hand's on the fourth
         r = rows[at]
@@ -82,10 +82,11 @@ def main():
     if resid > 0.2 * master:
         bad.append(f"the stems are {resid / master:.0%} off the master")
     mute = os.path.join(os.path.dirname(sys.argv[1]), "stems_mute.wav")
-    if os.path.exists(mute):                         # layer 1 muted: stem 1 silent, the hand still on stem 4
+    if os.path.exists(mute):                         # layer 1 muted: stem 1 silent (but the last of its
+                                                     # tail, 44 dB under the master), the hand still on stem 4
         _, mc = read(mute)
         r = [pair_rms(mc, p, 0, rate // 2) for p in range(5)]
-        if r[1] > 2 or r[4] < 0.6 * r[0]:
+        if r[1] > 0.006 * r[0] or r[4] < 0.6 * r[0]:
             bad.append(f"layer 1 muted: stem 1 at {r[1]:.0f}, stem 4 at {r[4]:.0f}, the master at {r[0]:.0f}")
     if bad:
         sys.exit("stems: " + "; ".join(bad))

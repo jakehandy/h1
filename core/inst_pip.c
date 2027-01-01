@@ -457,5 +457,5 @@ const InstDef inst_pip = {
     {"PULSE", "STAIRS", "PWM", "TRIAD", "LEAP", "WAVE", "NOISE", "DUO"},
     {{35, 20, 50, 0}, 0, {0, 30, 70, 22}, {0, 55, 0, 0}, {22, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.2f,
-    pip_block, pip_note, pip_render, pip_post, pip_draw,
+    pip_block, pip_note, pip_render, pip_post, pip_draw, 0,
 };

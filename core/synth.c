@@ -6,7 +6,8 @@
 #include "dsp.h"
 
 void fx_init(f32 sr);
-void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
+void fx_send(int inst, f32 *l, f32 *r, const InstParams *ip);
+void fx_block(f32 *l, f32 *r, const InstParams *hand, f32 bpm);
 
 f32 sin_tab[SIN_N + 1];
 H1State st;
@@ -288,6 +289,9 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
         v = voice_steal(0, 1);
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
+            v = &voices[i];
+    for (i = 0; i < NVOICE && !v; i++)           /* one that is held and long silent (a drum still down in the loop) */
+        if (voices[i].stage > 1 && voices[i].gate && voices[i].loud < 0.0005f && voices[i].age > 0.1f)
             v = &voices[i];
     if (!v)                                      /* (with as many held as the cap, the oldest: held or not) */
         v = voice_steal(g >= vcap, 0);
@@ -595,6 +599,10 @@ static volatile uint32_t loop_full;              /* counts the note-ons a full l
 static uint8_t rec_part[128], rec_lay[128];      /* where each note held in a take went in, for its note-off */
 static uint32_t rec_open[4];                     /* notes whose note-on went in and whose note-off has room kept */
 static int nopen;
+/* SNAP moves a note's start; its end goes as far with it, so the note is as long as it was played (0.5.0) */
+static uint16_t rec_raw[128], rec_at[128];       /* where the note began, and where its note-on went in */
+static uint32_t rec_wrap[4];                     /* it snapped over the loop's end, to its start: heard from there on */
+static uint32_t rec_heard[4];                    /* and the loop has come round: it is playing already */
 
 static f32 take_len, take_left;                 /* a short take (take_fit): its length, what is left of it */
 #define TAKE_TAG 1u                              /* LEv.rsv of a short take's notes, until it is repeated out */
@@ -602,7 +610,8 @@ static void take_close(void);
 static void rec_forget(void)
 {
     int i;
-    rec_open[0] = rec_open[1] = rec_open[2] = rec_open[3] = 0;
+    for (i = 0; i < 4; i++)
+        rec_open[i] = rec_wrap[i] = rec_heard[i] = 0;
     nopen = 0;
     if (take_left > 0.0f)                        /* (a short take given up: its notes stay, once, as recorded) */
         for (i = 0; i < nlev; i++)
@@ -685,8 +694,8 @@ static void layers_tidy(void)
             used[(lev[i].lay - 1) & (NLAYER - 1)] = 1;
     for (i = 0; i < NSTEP; i++)
         for (j = 0; j < NSNOTE; j++)
-            if (st.steps[i][j] && st.step_lay[i][j])
-                used[(st.step_lay[i][j] - 1) & (NLAYER - 1)] = 1;
+            if (st.steps[i][j] && SLAY(st.step_lay[i][j]))
+                used[(SLAY(st.step_lay[i][j]) - 1) & (NLAYER - 1)] = 1;
     for (i = 0; i < NLAYER; i++)
         if (!used[i] && !st.layer[i].open) {
             uint8_t *p = (uint8_t *)&st.layer[i];
@@ -909,6 +918,7 @@ static void loop_play_range(f32 a, f32 b)
     }
 }
 
+static void rec_round(void);
 static void loop_tick(f32 dticks)
 {
     f32 a, b;
@@ -927,11 +937,11 @@ static void loop_tick(f32 dticks)
     if (b >= loop_len) {
         b -= loop_len;
         loop_release();
+        rec_round();
         for (i = 0; i < nlev; i++)
             lev[i].on &= 0x7F;
         if (s == LOOP_REC) {
-            loop_state = LOOP_PLAY;
-            rec_forget();
+            loop_state = LOOP_PLAY;              /* (rec_round has ended its notes, but for one that snapped round) */
             layers_close();
         }
         click_at = -1;
@@ -942,57 +952,127 @@ static void loop_tick(f32 dticks)
 }
 
 static int arp_recorded(void);
+static int rec_has(int note) { return (int)(rec_open[note >> 5 & 3] >> (note & 31) & 1u); }
+
+static LEv *rec_put(int tick, int note, int on, int vel)
+{
+    LEv *e = lev_insert((uint16_t)tick);
+    if (!e)
+        return 0;
+    e->tick = (uint16_t)tick;
+    e->note = (uint8_t)note;
+    e->on = (uint8_t)(on | 0x80);
+    e->part = rec_part[note];
+    e->lay = rec_lay[note];
+    e->vel = (uint8_t)(on ? iclamp(vel, 1, 127) : 0);
+    e->rsv = take_left > 0.0f ? TAKE_TAG : 0u;
+    loop_gen++;
+    return e;
+}
+
+/* A note's end, its key let go at tick now: as long after its start in the loop as it was after its start in the
+ * hand, never on it or before it, and at least least ticks. */
+static void rec_off(int note, int now, int least)
+{
+    int len = now - (int)rec_raw[note], t, ll = (int)loop_len;
+    uint32_t bit = 1u << (note & 31), *w = &rec_open[note >> 5];
+    LEv *e;
+    if (len < 0)
+        len += ll;                               /* (the loop came round under it) */
+    t = (int)rec_at[note] + imax(len, least);
+    if (t >= ll)                                 /* the loop's end ends it (a short take's goes round: it is repeated) */
+        t = take_left > 0.0f ? t - ll : ll - 1;
+    *w &= ~bit;                                  /* (the room it kept is the room it takes) */
+    nopen--;
+    rec_lay[note] = (uint8_t)layer_of(rec_lay[note], rec_part[note]);
+    if (rec_heard[note >> 5] & bit)              /* playing already: its end is still to come in this pass */
+        t = imin(imax(t, now + 1), ll - 1);
+    e = rec_put(t, note, 0, 0);
+    if (e && (rec_heard[note >> 5] & bit))
+        e->on = 0;
+    rec_wrap[note >> 5] &= ~bit;
+    rec_heard[note >> 5] &= ~bit;
+}
+
+/* the take ends with keys down: their notes end here (or a 1/16 on, for one that has only just begun) */
+static void rec_end_all(void)
+{
+    int n;
+    for (n = 0; n < 128 && nopen; n++)
+        if (rec_has(n))
+            rec_off(n, (int)loop_pos, 24);
+}
+
+/* The loop comes round: what is held ends with it, as it always sounded, but for a note that snapped to the
+ * start: it has only now begun, and its end is taken down even if the take is over. */
+static void rec_round(void)
+{
+    int n;
+    if (take_left > 0.0f)
+        return;                                  /* (a short take over the loop's end goes on) */
+    for (n = 0; n < 128 && nopen; n++)
+        if (rec_has(n)) {
+            uint32_t bit = 1u << (n & 31);
+            if (rec_wrap[n >> 5] & bit) {
+                rec_wrap[n >> 5] &= ~bit;
+                rec_heard[n >> 5] |= bit;
+            } else
+                rec_off(n, (int)loop_len - 1, 1);
+        }
+}
+
 static void loop_record(int note, int on, int vel)
 {
     static const f32 Q[3] = {0.0f, 24.0f, 48.0f};
-    f32 t = loop_pos, q = Q[st.seq[3] < 3 ? st.seq[3] : 0];
+    f32 q = Q[st.seq[3] < 3 ? st.seq[3] : 0];
+    int raw = (int)loop_pos, t = raw, i;
+    uint32_t bit;
     if (q > 0.0f && arp_recorded())              /* the arpeggiator's notes to its own RATE, not to SNAP's 1/16: its */
         q = RATE_TICKS[st.ip[cur_i].arp[1] < 6 ? st.ip[cur_i].arp[1] : 3];   /* triplets and 1/32s kept (#49) */
-    int part, lay, kept;
-    LEv *e;
     note &= 127;
-    kept = (rec_open[note >> 5] >> (note & 31)) & 1;
-    if (on) {                                    /* a note-on keeps room for its note-off: none ever goes missing */
-        if (kept || nlev + nopen + 2 > NLEV) {
-            if (!kept)
-                loop_full++;
-            return;
+    bit = 1u << (note & 31);
+    if (!on) {
+        if (rec_has(note))                       /* (one that began before the take has no place in it) */
+            rec_off(note, raw, 1);
+        return;
+    }
+    if (rec_has(note) || nlev + nopen + 2 > NLEV) {   /* a note-on keeps room for its note-off: none ever goes missing */
+        if (!rec_has(note))
+            loop_full++;
+        return;
+    }
+    if (q > 0.0f)
+        t = (int)((f32)ifloor(loop_pos / q + 0.5f) * q);
+    rec_part[note] = (uint8_t)live_part();       /* (its note-off goes in where it did, whatever is in hand by then) */
+    rec_lay[note] = (uint8_t)(layers() ? layer_take() : 0);
+    rec_raw[note] = (uint16_t)raw;
+    rec_wrap[note >> 5] &= ~bit;
+    rec_heard[note >> 5] &= ~bit;
+    if (t >= (int)loop_len) {
+        t -= (int)loop_len;
+        rec_wrap[note >> 5] |= bit;
+    }
+    rec_at[note] = (uint16_t)t;
+    /* the same key played again, its new note snapped back into the one before: that one ends where this begins
+     * (not one that began after it, as all but the first do when this one snapped over the loop's end to its start) */
+    for (i = nlev - 1; i >= 0 && (int)lev[i].tick > t; i--)
+        if (lev[i].on == 0x80 && lev[i].note == note && lev[i].lay == rec_lay[note] && lev[i].part == rec_part[note]) {
+            int j;
+            for (j = i - 1; j >= 0 && !((lev[j].on & 1) && lev[j].note == note && lev[j].lay == rec_lay[note]
+                                        && lev[j].part == rec_part[note]); j--)
+                ;
+            if (j >= 0 && (int)lev[j].tick > t)
+                continue;
+            nlev--;
+            for (j = i; j < nlev; j++)
+                lev[j] = lev[j + 1];
+            rec_put(t, note, 0, 0);
+            break;
         }
-    } else if (!kept && nlev + nopen + 1 > NLEV)
-        return;
-    if (on) {                                    /* (its note-off goes in where it did, whatever is in hand by then) */
-        part = live_part();
-        lay = layers() ? layer_take() : 0;
-        rec_part[note] = (uint8_t)part;
-        rec_lay[note] = (uint8_t)lay;
-    } else {
-        part = rec_part[note] ? rec_part[note] : live_part();
-        lay = layer_of(rec_lay[note], part);     /* (a note-on from an earlier take: its layer may be another's now) */
-    }
-    if (on && q > 0.0f) {
-        t = (f32)ifloor(t / q + 0.5f) * q;
-        if (t >= loop_len)
-            t -= loop_len;
-    }
-    if (kept) {                                  /* (the room it kept is the room it takes) */
-        rec_open[note >> 5] &= ~(1u << (note & 31));
-        nopen--;
-    }
-    e = lev_insert((uint16_t)t);
-    if (!e)
-        return;
-    e->tick = (uint16_t)t;
-    e->note = (uint8_t)note;
-    e->on = (uint8_t)((on ? 1 : 0) | 0x80);
-    e->part = (uint8_t)part;
-    e->lay = (uint8_t)lay;
-    e->vel = (uint8_t)(on ? iclamp(vel, 1, 127) : 0);
-    e->rsv = take_left > 0.0f ? TAKE_TAG : 0u;
-    if (on) {
-        rec_open[note >> 5] |= 1u << (note & 31);
+    if (rec_put(t, note, 1, vel)) {
+        rec_open[note >> 5] |= bit;
         nopen++;
     }
-    loop_gen++;
 }
 
 /* ---- a take's own length (0.4.0, #69): with LAYERS on and a loop there, BARS is the next take's length.
@@ -1035,13 +1115,10 @@ static void take_fit(void)                       /* at a take's start over a loo
         take_len = take_left = want;
 }
 
-static void loop_record(int note, int on, int vel);
 static void take_close(void)                     /* a short take, its length up: closed, and repeated out */
 {
     int i, k, n, copies = (int)(loop_len / take_len + 0.5f);
-    for (i = 0; i < 128; i++)                    /* (keys still down: their notes end here, in the take) */
-        if (rec_open[i >> 5] >> (i & 31) & 1u)
-            loop_record(i, 0, 0);
+    rec_end_all();
     n = nlev;
     for (i = 0; i < n; i++) {
         int j;
@@ -1077,14 +1154,20 @@ static void take_close(void)                     /* a short take, its length up:
 /* With LAYERS a take is played back note for note, past the arpeggiator, so what goes into it is what
  * the arpeggiator played, not the keys that were held. */
 static int arp_recorded(void) { return layers() && st.ip[cur_i].arp[0] != 0; }
+/* what a take takes down: while it runs everything, and after it the end of a note it still has open */
+static int rec_takes(int note, int on)
+{
+    return loop_state == LOOP_REC || loop_state == LOOP_DUB || (loop_state == LOOP_PLAY && !on && rec_has(note));
+}
 static void arp_take(int note, int on, int vel)
 {
-    if (arp_recorded() && st.seq[0] != SEQ_STEP && (loop_state == LOOP_REC || loop_state == LOOP_DUB))
+    if (arp_recorded() && st.seq[0] != SEQ_STEP && rec_takes(note, on))
         loop_record(note, on, vel);
 }
 
 static void loop_stop(void)
 {
+    rec_end_all();
     rec_forget();
     loop_release();
     loop_state = nlev ? LOOP_IDLE : LOOP_EMPTY;
@@ -1093,49 +1176,91 @@ static void loop_stop(void)
 }
 
 /* ---- step sequencer -------------------------------------------------------------------------
- * A row of steps, st.steps, up to four notes each. Stopped with WRITE on, a key (or a chord)
+ * A row of steps, st.steps, up to eight notes each. Stopped with WRITE on, a key (or a chord)
  * fills the step under the cursor and the cursor moves on when the hand lifts; running with
- * WRITE on, what is played lands on the nearest step. */
+ * WRITE on, what is played lands on the nearest step. While the key is down knob 1 is the length
+ * of what it put there, in steps (STEP_LENS): a note is held that many, less the breath at the end
+ * that a note of one step has always had. */
+const uint8_t STEP_LENS[NSLEN] = {1, 2, 3, 4, 6, 8, 12, 16};
+#define NSND 16                  /* notes the pattern holds down at once: a step's eight, and long ones from before */
 static volatile int step_playing, step_write, step_cursor, step_at;
-static f32 step_acc, step_off;
-static uint8_t step_snd[NSNOTE], step_sp[NSNOTE], step_sl[NSNOTE];   /* the notes the step holds, the part of each (0:
-                                                                         * through route) and its layer */
-static int step_nsnd, step_gesture;
+static volatile int step_hand;   /* writing, a key down: the step its notes went to, + 1 (0: none) */
+static f32 step_acc;
+static uint8_t step_snd[NSND], step_sp[NSND], step_sl[NSND];   /* the notes the pattern holds, the part of each (0:
+                                                                   * through route) and its layer */
+static f32 step_left[NSND];      /* and the ticks each is still held */
+static int step_nsnd, step_gesture, step_down, step_glen;
+
+static f32 step_len(int i);
+
+static void step_end(int k)                      /* one of the held notes is let go */
+{
+    if (step_sp[k]) {
+        voice_off_part(step_snd[k], step_sp[k], step_sl[k]);
+        mout(0, step_snd[k], 0);
+    } else
+        route(step_snd[k], 0, 0, 0);
+    step_nsnd--;
+    step_snd[k] = step_snd[step_nsnd];
+    step_sp[k] = step_sp[step_nsnd];
+    step_sl[k] = step_sl[step_nsnd];
+    step_left[k] = step_left[step_nsnd];
+}
 
 static void step_release(void)
 {
-    int i;
-    for (i = 0; i < step_nsnd; i++) {
-        if (step_sp[i]) {
-            voice_off_part(step_snd[i], step_sp[i], step_sl[i]);
-            mout(0, step_snd[i], 0);
-        } else
-            route(step_snd[i], 0, 0, 0);
-    }
-    step_nsnd = 0;
+    while (step_nsnd)
+        step_end(step_nsnd - 1);
 }
 
-static void step_fire(int i, f32 len)
+/* the ticks a note on step i is held when it is `steps` long: those steps as they are played (swing makes
+ * every other one longer), less the last 15% of the last */
+static f32 step_hold(int i, int steps)
 {
-    int j;
-    step_release();
+    int n = step_count(), k;
+    f32 t = 0.0f;
+    for (k = 0; k < steps - 1; k++)
+        t += step_len((i + k) % n);
+    return t + step_len((i + steps - 1) % n) * 0.85f;
+}
+
+/* Step i sounds. fixed > 0: only it, every note that many ticks (the cursor came to it, to hear what is there).
+ * Otherwise each note for its own length, over whatever longer notes of the steps before are still held; one
+ * of those that is the same note is let go first, and struck again. */
+static void step_fire(int i, f32 fixed)
+{
+    int j, k;
+    if (fixed > 0.0f)
+        step_release();
     for (j = 0; j < NSNOTE; j++)
         if (st.steps[i][j]) {
             int n = st.steps[i][j] - 1, part = 0, lay = 0, vel = st.step_vel[i][j] ? st.step_vel[i][j] : 127;
             if (layers()) {
                 part = part_ok(st.step_part[i][j]) ? st.step_part[i][j] : live_part();
-                lay = layer_of(st.step_lay[i][j], part);
+                lay = layer_of((int)SLAY(st.step_lay[i][j]), part);
                 if (lay_hush(lay))
                     continue;
+            }
+            for (k = step_nsnd - 1; k >= 0; k--)
+                if (step_snd[k] == n && step_sp[k] == part && step_sl[k] == lay)
+                    step_end(k);
+            if (step_nsnd == NSND) {             /* (no room: the one with the least left to go) */
+                int soon = 0;
+                for (k = 1; k < NSND; k++)
+                    if (step_left[k] < step_left[soon])
+                        soon = k;
+                step_end(soon);
+            }
+            if (part) {
                 voice_on_part(n, part, 1, lay, vel);
                 mout(1, n, vel);
             } else
                 route(n, 1, vel, 0);
             step_snd[step_nsnd] = (uint8_t)n;
             step_sl[step_nsnd] = (uint8_t)lay;
-            step_sp[step_nsnd++] = (uint8_t)part;
+            step_sp[step_nsnd] = (uint8_t)part;
+            step_left[step_nsnd++] = fixed > 0.0f ? fixed : step_hold(i, STEP_LENS[SLEN(st.step_lay[i][j])]);
         }
-    step_off = len;
 }
 
 /* everything the sequencer holds, however it started it */
@@ -1161,11 +1286,11 @@ static void step_stop(void)
 
 static void step_tick(f32 dticks)
 {
-    int n = step_count();
-    if (step_nsnd) {
-        step_off -= dticks;
-        if (step_off <= 0.0f)
-            step_release();
+    int n = step_count(), k;
+    for (k = step_nsnd - 1; k >= 0; k--) {
+        step_left[k] -= dticks;
+        if (step_left[k] <= 0.0f)
+            step_end(k);
     }
     if (step_cursor >= n)
         step_cursor = 0;
@@ -1181,7 +1306,7 @@ static void step_tick(f32 dticks)
             song_next();                         /* SONG: the next part, as the pattern comes round */
         }
         step_at = at;
-        step_fire(at, step_len(at) * 0.85f);
+        step_fire(at, 0.0f);
     }
     click_run((f32)(step_at * seq_grid_ticks()) + step_acc, click_mode() == CLICK_ON);
 }
@@ -1225,8 +1350,27 @@ static void step_put(int i, int note, int vel)
     st.steps[i][j] = (uint8_t)(note + 1);
     st.step_part[i][j] = (uint8_t)part;
     st.step_vel[i][j] = (uint8_t)iclamp(vel, 1, 127);
-    st.step_lay[i][j] = (uint8_t)(layers() ? layer_take() : 0);
+    st.step_lay[i][j] = (uint8_t)((layers() ? layer_take() : 0) | step_glen << 5);
 }
+
+/* a note's instrument: the one it was played on, or with none kept, the one in hand */
+static int tag_inst(int part) { return part_ok((uint32_t)part) ? PART_INST(part) : cur_i; }
+
+/* the notes of the step under the hand: those of the instrument in hand (with LAYERS; without, all of them) */
+static int step_mine(int i, int j)
+{
+    return st.steps[i][j] && (!layers() || tag_inst(st.step_part[i][j]) == cur_i);
+}
+
+static void step_set_len(int i, int len)
+{
+    int j;
+    for (j = 0; j < NSNOTE; j++)
+        if (step_mine(i, j))
+            st.step_lay[i][j] = (uint8_t)(SLAY(st.step_lay[i][j]) | (uint32_t)len << 5);
+}
+
+static void step_hand_off(void) { step_gesture = step_down = step_hand = step_glen = 0; }
 
 static void step_clear(int i)
 {
@@ -1235,8 +1379,6 @@ static void step_clear(int i)
         st.steps[i][j] = st.step_part[i][j] = st.step_vel[i][j] = st.step_lay[i][j] = 0;
 }
 
-/* a note's instrument: the one it was played on, or with none kept, the one in hand */
-static int tag_inst(int part) { return part_ok((uint32_t)part) ? PART_INST(part) : cur_i; }
 
 /* only the notes of one instrument out of a step: the others close up */
 static void step_clear_inst(int i, int inst)
@@ -1271,16 +1413,25 @@ static void step_record(int note, int on, int vel)
             int i = step_at;
             if (step_acc > step_len(i) * 0.5f)
                 i = i + 1 >= n ? 0 : i + 1;
+            if (step_down++ == 0)
+                step_glen = 0;
             step_put(i, note, vel);
-        }
+            step_hand = i + 1;
+        } else if (step_down > 0 && --step_down == 0)
+            step_hand = 0;
         return;
     }
     if (on) {
-        if (step_gesture++ == 0)
+        if (step_gesture++ == 0) {
             step_empty(step_cursor);
+            step_glen = 0;                       /* (a step long, until knob 1 says otherwise) */
+        }
         step_put(step_cursor, note, vel);
-    } else if (step_gesture > 0 && --step_gesture == 0)
+        step_hand = step_cursor + 1;
+    } else if (step_gesture > 0 && --step_gesture == 0) {
         step_cursor = step_cursor + 1 >= n ? 0 : step_cursor + 1;
+        step_hand = 0;
+    }
 }
 
 /* ---- live notes: the latch, then the recorder, then route -------------------------------- */
@@ -1322,7 +1473,7 @@ static void eff_note(int note, int on, int vel, int from_midi)
         loop_state = LOOP_REC;
         arp_acc = 1e9f;
     }
-    if ((loop_state == LOOP_REC || loop_state == LOOP_DUB) && !arp_recorded())
+    if (rec_takes(note, on) && !arp_recorded())
         loop_record(note, on, vel);
     route(note, on, vel, from_midi);
 }
@@ -1397,7 +1548,7 @@ static void panic(int from_midi)
     unlatch();
     loop_release();
     step_release();
-    step_gesture = 0;
+    step_hand_off();
     nheld = 0;
     direct[0] = direct[1] = direct[2] = direct[3] = 0;
     sus_keep[0] = sus_keep[1] = sus_keep[2] = sus_keep[3] = 0;
@@ -1424,7 +1575,7 @@ static APART void clear_layer(int lay)
     nlev = k;
     for (i = 0; i < NSTEP; i++) {
         for (j = k = 0; j < NSNOTE; j++)
-            if (st.steps[i][j] && st.step_lay[i][j] != lay) {
+            if (st.steps[i][j] && (int)SLAY(st.step_lay[i][j]) != lay) {
                 st.steps[i][k] = st.steps[i][j];
                 st.step_part[i][k] = st.step_part[i][j];
                 st.step_vel[i][k] = st.step_vel[i][j];
@@ -1485,13 +1636,13 @@ static void handle(uint32_t e)
         loop_stop();
         step_stop();
         step_write = 0;
-        step_gesture = 0;
+        step_hand_off();
         layers_close();
         break;
     case EV_STEP_MOVE: {
         int n = step_count(), c = ((step_cursor + a - 128) % n + n) % n;
         step_cursor = c;
-        step_gesture = 0;
+        step_hand_off();
         if (!step_playing)
             step_fire(c, 30.0f);                 /* hear what is there */
         break;
@@ -1505,10 +1656,16 @@ static void handle(uint32_t e)
             step_cursor = step_cursor + 1 >= n ? 0 : step_cursor + 1;
         }
         break;
+    case EV_STEP_LEN:
+        if (step_write && step_hand) {
+            step_glen = a & (NSLEN - 1);         /* (and of the notes the hand still adds to it) */
+            step_set_len(imin(step_hand, step_count()) - 1, step_glen);
+        }
+        break;
     case EV_REC:
         if (st.seq[0] == SEQ_STEP) {
             step_write = !step_write;
-            step_gesture = 0;
+            step_hand_off();
             if (!step_write)
                 layers_close();
             break;
@@ -1520,18 +1677,19 @@ static void handle(uint32_t e)
             loop_state = LOOP_ARMED;
             break;
         case LOOP_ARMED: loop_state = nlev ? LOOP_IDLE : LOOP_EMPTY; break;
-        case LOOP_REC: loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
-        case LOOP_PLAY: loop_state = LOOP_DUB; take_fit(); break;
+        case LOOP_REC: rec_end_all(); loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
+        case LOOP_PLAY: rec_end_all(); loop_state = LOOP_DUB; take_fit(); break;
         default:
             if (take_left > 0.0f) {
                 take_close();                    /* (closed early: what it has, repeated out all the same) */
                 break;
             }
-            loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
+            rec_end_all(); loop_state = LOOP_PLAY; rec_forget(); layers_close(); break;
         }
         break;
     case EV_PLAY:
         if (st.seq[0] == SEQ_STEP) {
+            step_hand_off();
             if (step_playing)
                 step_stop();
             else {
@@ -1541,7 +1699,8 @@ static void handle(uint32_t e)
                 song_cur = 0;
                 click_at = -1;
                 arp_acc = 1e9f;
-                step_fire(0, step_len(0) * 0.85f);
+                step_release();
+                step_fire(0, 0.0f);
             }
             break;
         }
@@ -1621,6 +1780,14 @@ void eng_seq_info(SeqInfo *si)
     si->nsteps = step_count();
     si->cursor = imin(step_cursor, si->nsteps - 1);
     si->at = imin(step_at, si->nsteps - 1);
+    {
+        int h = imin(step_hand, si->nsteps) - 1, j;
+        si->held = step_write && h >= 0;
+        si->len = step_glen;
+        for (j = NSNOTE - 1; j >= 0 && si->held; j--)
+            if (step_mine(h, j))
+                si->len = (int)SLEN(st.step_lay[h][j]);
+    }
 }
 
 /* The sequencer on the keys, as the stock firmware shows it: the sixteen white keys are the pattern from
@@ -2365,16 +2532,17 @@ static void block(f32 *L, f32 *R)
         if (!(active & (1u << inst)))
             continue;
         f32 *bl = jobs[inst].left, *br = jobs[inst].right;
-        for (n = 0; n < CTRL; n++) {
-            L[n] += bl[n];
-            R[n] += br[n];
-        }
         if (stem_on) {                       /* and into its stem (USB audio) */
             f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
             for (n = 0; n < CTRL; n++) {
                 sl[n] += bl[n];
                 sr[n] += br[n];
             }
+        }
+        fx_send(inst, bl, br, &st.ip[inst]); /* its TONE, and what it sends to the echo and the reverb */
+        for (n = 0; n < CTRL; n++) {
+            L[n] += bl[n];
+            R[n] += br[n];
         }
     }
 
@@ -2623,8 +2791,9 @@ SMALL void eng_init(uint32_t sample_rate)
     phys_down = nheld = arp_ncur = 0;
     arp_acc = 1e9f;
     step_playing = step_write = step_cursor = step_at = 0;
-    step_nsnd = step_gesture = 0;
-    step_acc = step_off = 0.0f;
+    step_nsnd = 0;
+    step_hand_off();
+    step_acc = 0.0f;
     free_on = 0;
     click_at = -1;
     ev_r = ev_w;                                 /* (and whatever the panel had asked for is not done) */
@@ -2806,8 +2975,8 @@ int eng_layer_count(void)
     if (st.seq[0] == SEQ_STEP) {
         for (i = 0; i < NSTEP; i++)
             for (j = 0; j < NSNOTE; j++)
-                if (st.steps[i][j] && st.step_lay[i][j] && st.step_lay[i][j] <= NLAYER)
-                    used[st.step_lay[i][j] - 1] = 1;
+                if (st.steps[i][j] && SLAY(st.step_lay[i][j]) && SLAY(st.step_lay[i][j]) <= NLAYER)
+                    used[SLAY(st.step_lay[i][j]) - 1] = 1;
     } else
         for (i = 0; i < ne && i < NLEV; i++)
             if (lev[i].lay && lev[i].lay <= NLAYER)

@@ -1,0 +1,9 @@
+# the unlit keys glow dimly, and the key sounding lights (#91). run_tests.sh greps the leds lines:
+# all keys '+' at home, and one '#' beside '+' while a key sounds.
+wait 600
+leds
+key 4 down
+wait 150
+leds
+key 4 up
+wait 300
